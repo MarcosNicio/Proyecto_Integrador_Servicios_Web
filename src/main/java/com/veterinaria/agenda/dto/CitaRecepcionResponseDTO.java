@@ -41,7 +41,15 @@ public class CitaRecepcionResponseDTO {
     @Schema(description = "Costo estimado de la cita", example = "450.00")
     private BigDecimal costoEstimado;
 
-    // Notas u observaciones operativas de recepción o motivo de cancelación
+    // Hora real de llegada del paciente a sala de espera (null si aún no hace check-in)
+    @Schema(description = "Fecha y hora real de llegada del paciente al pasar a EN_SALA_ESPERA", example = "2026-11-28T09:52:00")
+    private LocalDateTime horaLlegada;
+
+    // Motivo registrado al cancelar la cita (null si no ha sido cancelada)
+    @Schema(description = "Motivo de cancelación registrado cuando la cita pasa a CANCELADA", example = "El cliente solicitó cancelar por imprevisto")
+    private String motivoCancelacion;
+
+    // Notas u observaciones operativas de recepción y atención
     @Schema(description = "Notas operativas u observaciones registradas en la cita", example = "Paciente nervioso, ingresar directo a consultorio")
     private String notas;
 

@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -63,19 +64,27 @@ public interface CitaRepository extends JpaRepository<Cita, Integer> {
     })
     List<Cita> findByMascotaIdMascotaOrderByFechaHoraInicioAscIdCitaAsc(Integer idMascota);
 
-    // Verifica si un consultorio tiene otra cita (excluyendo un estado como CANCELADA) que se encime con [inicio, fin).
-    // Dos citas consecutivas (ej. 10:00-10:30 y 10:30-11:00) no se consideran traslapadas.
-    boolean existsByConsultorioIdConsultorioAndEstadoNotAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
+    // Obtiene las citas en un estado específico ordenadas por hora de llegada (quien lleva más tiempo esperando primero).
+    // Pensado para la vista de sala de espera (EN_SALA_ESPERA), aprovechando idx_citas_estado_hora_llegada.
+    @EntityGraph(attributePaths = {
+            "mascota", "mascota.cliente", "servicio", "veterinario",
+            "consultorio", "consultorio.tipoConsultorio"
+    })
+    List<Cita> findByEstadoOrderByHoraLlegadaAscIdCitaAsc(EstadoCita estado);
+
+    // Verifica si un consultorio tiene otra cita activa (excluyendo estados que liberan horario como CANCELADA y NO_SHOW)
+    // que se encime con [inicio, fin). Dos citas consecutivas (ej. 10:00-10:30 y 10:30-11:00) no se consideran traslapadas.
+    boolean existsByConsultorioIdConsultorioAndEstadoNotInAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
             Integer idConsultorio,
-            EstadoCita estadoExcluido,
+            Collection<EstadoCita> estadosExcluidos,
             LocalDateTime fin,
             LocalDateTime inicio
     );
 
-    // Verifica traslape de consultorio excluyendo tanto un estado (CANCELADA) como el ID de la propia cita.
-    boolean existsByConsultorioIdConsultorioAndEstadoNotAndIdCitaNotAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
+    // Verifica traslape de consultorio excluyendo tanto estados liberadores (CANCELADA, NO_SHOW) como el ID de la propia cita.
+    boolean existsByConsultorioIdConsultorioAndEstadoNotInAndIdCitaNotAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
             Integer idConsultorio,
-            EstadoCita estadoExcluido,
+            Collection<EstadoCita> estadosExcluidos,
             Integer idCitaExcluir,
             LocalDateTime fin,
             LocalDateTime inicio

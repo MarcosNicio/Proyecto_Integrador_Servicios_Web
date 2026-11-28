@@ -39,4 +39,8 @@ public class ResumenEstadosRecepcionDTO {
     // Citas canceladas en la jornada
     @Schema(description = "Citas en estado CANCELADA", example = "1")
     private long canceladas;
+
+    // Citas en las que el cliente no se presentó
+    @Schema(description = "Citas en estado NO_SHOW", example = "1")
+    private long noShow;
 }

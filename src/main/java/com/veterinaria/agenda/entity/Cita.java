@@ -85,7 +85,15 @@ public class Cita {
     @Builder.Default
     private EstadoCita estado = EstadoCita.PENDIENTE;
 
-    // Notas u observaciones operativas (motivo de cancelación, indicaciones de llegada, etc.)
+    // Hora real de llegada del paciente al pasar a EN_SALA_ESPERA (ordena la sala de espera)
+    @Column(name = "hora_llegada")
+    private LocalDateTime horaLlegada;
+
+    // Motivo obligatorio registrado cuando la cita pasa a estado CANCELADA
+    @Column(name = "motivo_cancelacion", length = 255)
+    private String motivoCancelacion;
+
+    // Notas u observaciones operativas de recepción y atención
     @Column(name = "notas", columnDefinition = "TEXT")
     private String notas;
 
