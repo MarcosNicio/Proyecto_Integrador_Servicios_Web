@@ -11,6 +11,7 @@ import com.veterinaria.agenda.repository.ConsultorioRepository;
 import com.veterinaria.agenda.repository.HorarioClinicaRepository;
 import com.veterinaria.auth.entity.Rol;
 import com.veterinaria.common.exception.BusinessException;
+import com.veterinaria.common.exception.ConflictException;
 import com.veterinaria.common.exception.ResourceNotFoundException;
 import com.veterinaria.personal.entity.BloqueoDisponibilidad;
 import com.veterinaria.personal.entity.HorarioPersonal;
@@ -90,46 +91,13 @@ public class DisponibilidadService {
      */
     private String calcularSlots(Personal veterinario, Servicio servicio, LocalDate fecha,
                                  List<SlotDisponibleDTO> slots) {
-        int dia = fecha.getDayOfWeek().getValue() % 7; // 0 = domingo ... 6 = sábado
-        HorarioClinica clinica = horarioClinicaRepository.findByDiaSemana(dia).orElse(null);
-        if (clinica == null || !Boolean.TRUE.equals(clinica.getLaborable())) {
-            return "La clínica no abre ese día";
+        Huecos huecos = huecosLibres(veterinario, fecha);
+        if (huecos.motivo() != null) {
+            return huecos.motivo();
         }
-
-        List<HorarioPersonal> turnos = horarioPersonalRepository
-                .findByPersonalIdPersonalAndDiaSemanaOrderByHoraInicioAsc(veterinario.getIdPersonal(), dia);
-        if (turnos.isEmpty()) {
-            return "El veterinario no tiene turno ese día";
-        }
-
-        // Huecos del veterinario: cada turno recortado al horario de la clínica
-        List<Intervalo> libres = new ArrayList<>();
-        for (HorarioPersonal turno : turnos) {
-            LocalTime desde = turno.getHoraInicio().isAfter(clinica.getHoraApertura())
-                    ? turno.getHoraInicio() : clinica.getHoraApertura();
-            LocalTime hasta = turno.getHoraFin().isBefore(clinica.getHoraCierre())
-                    ? turno.getHoraFin() : clinica.getHoraCierre();
-            if (desde.isBefore(hasta)) {
-                libres.add(new Intervalo(fecha.atTime(desde), fecha.atTime(hasta)));
-            }
-        }
-        if (libres.isEmpty()) {
-            return "El turno del veterinario queda fuera del horario de la clínica";
-        }
-
+        List<Intervalo> libres = huecos.libres();
         LocalDateTime inicioDia = fecha.atStartOfDay();
         LocalDateTime finDia = fecha.plusDays(1).atStartOfDay();
-
-        // Se restan los bloqueos y las citas activas del veterinario
-        for (BloqueoDisponibilidad bloqueo : bloqueoRepository
-                .buscarEncimados(veterinario.getIdPersonal(), inicioDia, finDia)) {
-            libres = restar(libres, new Intervalo(bloqueo.getFechaInicio(), bloqueo.getFechaFin()));
-        }
-        for (Cita cita : citaRepository
-                .findByVeterinarioIdPersonalAndEstadoNotInAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
-                        veterinario.getIdPersonal(), ESTADOS_QUE_LIBERAN, finDia, inicioDia)) {
-            libres = restar(libres, new Intervalo(cita.getFechaHoraInicio(), cita.getFechaHoraFin()));
-        }
 
         // Consultorios del tipo que pide el servicio (si el servicio no pide tipo, no se filtra)
         Integer idTipo = servicio.getIdTipoConsultorio();
@@ -172,6 +140,97 @@ public class DisponibilidadService {
                 : "No hay horarios libres: el veterinario no tiene un hueco suficiente para este servicio";
     }
 
+    /** Huecos libres del veterinario en un día, o el motivo por el que no tiene ninguno. */
+    private record Huecos(List<Intervalo> libres, String motivo) {
+    }
+
+    /**
+     * Turnos del veterinario recortados al horario de la clínica, menos sus bloqueos y citas activas.
+     * Si el día no se puede atender, {@code motivo} explica por qué.
+     */
+    private Huecos huecosLibres(Personal veterinario, LocalDate fecha) {
+        int dia = fecha.getDayOfWeek().getValue() % 7; // 0 = domingo ... 6 = sábado
+        HorarioClinica clinica = horarioClinicaRepository.findByDiaSemana(dia).orElse(null);
+        if (clinica == null || !Boolean.TRUE.equals(clinica.getLaborable())) {
+            return new Huecos(null, "La clínica no abre ese día");
+        }
+
+        List<HorarioPersonal> turnos = horarioPersonalRepository
+                .findByPersonalIdPersonalAndDiaSemanaOrderByHoraInicioAsc(veterinario.getIdPersonal(), dia);
+        if (turnos.isEmpty()) {
+            return new Huecos(null, "El veterinario no tiene turno ese día");
+        }
+
+        // Huecos del veterinario: cada turno recortado al horario de la clínica
+        List<Intervalo> libres = new ArrayList<>();
+        for (HorarioPersonal turno : turnos) {
+            LocalTime desde = turno.getHoraInicio().isAfter(clinica.getHoraApertura())
+                    ? turno.getHoraInicio() : clinica.getHoraApertura();
+            LocalTime hasta = turno.getHoraFin().isBefore(clinica.getHoraCierre())
+                    ? turno.getHoraFin() : clinica.getHoraCierre();
+            if (desde.isBefore(hasta)) {
+                libres.add(new Intervalo(fecha.atTime(desde), fecha.atTime(hasta)));
+            }
+        }
+        if (libres.isEmpty()) {
+            return new Huecos(null, "El turno del veterinario queda fuera del horario de la clínica");
+        }
+
+        LocalDateTime inicioDia = fecha.atStartOfDay();
+        LocalDateTime finDia = fecha.plusDays(1).atStartOfDay();
+
+        // Se restan los bloqueos y las citas activas del veterinario
+        for (BloqueoDisponibilidad bloqueo : bloqueoRepository
+                .buscarEncimados(veterinario.getIdPersonal(), inicioDia, finDia)) {
+            libres = restar(libres, new Intervalo(bloqueo.getFechaInicio(), bloqueo.getFechaFin()));
+        }
+        for (Cita cita : citaRepository
+                .findByVeterinarioIdPersonalAndEstadoNotInAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
+                        veterinario.getIdPersonal(), ESTADOS_QUE_LIBERAN, finDia, inicioDia)) {
+            libres = restar(libres, new Intervalo(cita.getFechaHoraInicio(), cita.getFechaHoraFin()));
+        }
+        return new Huecos(libres, null);
+    }
+
+    /**
+     * Comprueba que el veterinario puede atender el servicio en [inicio, fin) y elige el consultorio.
+     * <p>
+     * Lo usa el agendado de citas dentro de su transacción, con la fila del veterinario ya bloqueada.
+     * Bloquea además los consultorios activos del tipo (en orden de ID, para no provocar interbloqueos)
+     * y devuelve el primero que esté libre, o {@code null} si el servicio no pide tipo de consultorio.
+     *
+     * @throws ConflictException si el horario ya no está disponible o no queda consultorio libre
+     */
+    public Consultorio comprobarHorarioYElegirConsultorio(Personal veterinario, Servicio servicio,
+                                                          LocalDateTime inicio, LocalDateTime fin) {
+        if (!inicio.toLocalDate().equals(fin.toLocalDate())) {
+            throw new ConflictException("La cita no puede cruzar la medianoche");
+        }
+        Huecos huecos = huecosLibres(veterinario, inicio.toLocalDate());
+        if (huecos.motivo() != null) {
+            throw new ConflictException(huecos.motivo());
+        }
+        boolean cabe = huecos.libres().stream()
+                .anyMatch(h -> !inicio.isBefore(h.inicio()) && !fin.isAfter(h.fin()));
+        if (!cabe) {
+            throw new ConflictException("El veterinario no está disponible en ese horario");
+        }
+
+        Integer idTipo = servicio.getIdTipoConsultorio();
+        if (idTipo == null) {
+            return null;
+        }
+        for (Consultorio consultorio : consultorioRepository.findActivosDelTipoParaReservar(idTipo)) {
+            boolean ocupado = citaRepository
+                    .existsByConsultorioIdConsultorioAndEstadoNotInAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
+                            consultorio.getIdConsultorio(), ESTADOS_QUE_LIBERAN, fin, inicio);
+            if (!ocupado) {
+                return consultorio;
+            }
+        }
+        throw new ConflictException("No hay consultorio libre del tipo que requiere el servicio en ese horario");
+    }
+
     /** Si el servicio no pide tipo de consultorio siempre hay lugar; si lo pide, debe haber alguno libre. */
     private boolean hayConsultorioLibre(Integer idTipo, List<Consultorio> consultorios, List<Cita> citas,
                                         LocalDateTime inicio, LocalDateTime fin) {
@@ -208,7 +267,7 @@ public class DisponibilidadService {
         return resultado;
     }
 
-    private Personal obtenerVeterinarioActivo(Integer id) {
+    Personal obtenerVeterinarioActivo(Integer id) {
         Personal personal = personalRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("No se encontró el veterinario con ID: " + id));
         if (personal.getUsuario().getRol() != Rol.VETERINARIO) {
@@ -220,7 +279,7 @@ public class DisponibilidadService {
         return personal;
     }
 
-    private Servicio obtenerServicioActivo(Integer id) {
+    Servicio obtenerServicioActivo(Integer id) {
         Servicio servicio = servicioRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("No se encontró el servicio con ID: " + id));
         if (!Boolean.TRUE.equals(servicio.getActivo())) {
