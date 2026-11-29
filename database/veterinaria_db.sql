@@ -182,7 +182,9 @@ CREATE TABLE CITAS (
     fecha_hora_inicio TIMESTAMP NOT NULL,
     fecha_hora_fin TIMESTAMP NOT NULL,
     costo_estimado DECIMAL(10,2) NOT NULL,
-    estado VARCHAR(30) NOT NULL DEFAULT 'PENDIENTE' CHECK (estado IN ('PENDIENTE', 'EN_SALA_ESPERA', 'EN_ATENCION', 'COMPLETADA', 'CANCELADA')),
+    estado VARCHAR(30) NOT NULL DEFAULT 'PENDIENTE' CONSTRAINT chk_cita_estado CHECK (estado IN ('PENDIENTE', 'EN_SALA_ESPERA', 'EN_ATENCION', 'COMPLETADA', 'CANCELADA', 'NO_SHOW')),
+    hora_llegada TIMESTAMP NULL,
+    motivo_cancelacion VARCHAR(255) NULL,
     notas TEXT NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT fk_cita_mascota FOREIGN KEY (id_mascota) REFERENCES MASCOTAS(id_mascota),
@@ -351,6 +353,7 @@ CREATE INDEX IF NOT EXISTS idx_citas_veterinario_fecha  ON CITAS (id_veterinario
 CREATE INDEX IF NOT EXISTS idx_citas_consultorio_fecha  ON CITAS (id_consultorio, fecha_hora_inicio);
 CREATE INDEX IF NOT EXISTS idx_citas_fecha              ON CITAS (fecha_hora_inicio);
 CREATE INDEX IF NOT EXISTS idx_citas_mascota            ON CITAS (id_mascota);
+CREATE INDEX IF NOT EXISTS idx_citas_estado_hora_llegada ON CITAS (estado, hora_llegada);
 
 -- Expediente clínico
 CREATE INDEX IF NOT EXISTS idx_soap_mascota             ON CONSULTAS_SOAP (id_mascota);
