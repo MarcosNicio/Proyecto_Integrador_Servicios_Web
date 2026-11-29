@@ -1,6 +1,10 @@
 package com.veterinaria.agenda.controller;
 
+import com.veterinaria.agenda.dto.ActualizarNotasCitaRequestDTO;
+import com.veterinaria.agenda.dto.AsignarConsultorioRequestDTO;
+import com.veterinaria.agenda.dto.CancelarCitaRequestDTO;
 import com.veterinaria.agenda.dto.CitaRecepcionResponseDTO;
+import com.veterinaria.agenda.dto.IniciarAtencionRequestDTO;
 import com.veterinaria.agenda.dto.TableroRecepcionResponseDTO;
 import com.veterinaria.agenda.entity.EstadoCita;
 import com.veterinaria.agenda.service.RecepcionService;
@@ -9,13 +13,16 @@ import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -159,5 +166,140 @@ public class RecepcionController {
             @PathVariable Integer idCita,
             Authentication authentication) {
         return ResponseEntity.ok(recepcionService.obtenerDetallePorId(idCita, authentication));
+    }
+
+    // ENDPOINTS DE GESTIÓN - MÁQUINA DE ESTADOS, CONSULTORIO Y NOTAS
+
+    // Registra la llegada del cliente y su mascota a recepción (check-in): PENDIENTE -> EN_SALA_ESPERA.
+    @PatchMapping("/citas/{idCita}/llegada")
+    @PreAuthorize("hasAnyRole('ADMIN', 'CAJERO')")
+    @Operation(
+            summary = "Marcar llegada del paciente (check-in)",
+            description = "Cambia el estado de la cita de PENDIENTE a EN_SALA_ESPERA y registra horaLlegada con la hora actual. Requiere rol ADMIN o CAJERO."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Llegada registrada; paciente en sala de espera"),
+            @ApiResponse(responseCode = "401", description = "Token JWT ausente o inválido"),
+            @ApiResponse(responseCode = "403", description = "Acceso denegado: requiere rol ADMIN o CAJERO"),
+            @ApiResponse(responseCode = "404", description = "Cita no encontrada"),
+            @ApiResponse(responseCode = "409", description = "Transición inválida: la cita no está en estado PENDIENTE")
+    })
+    public ResponseEntity<CitaRecepcionResponseDTO> marcarLlegada(
+            @Parameter(description = "Identificador único de la cita", example = "12")
+            @PathVariable Integer idCita) {
+        return ResponseEntity.ok(recepcionService.marcarLlegada(idCita));
+    }
+
+    // Pasa un paciente de sala de espera a consultorio: EN_SALA_ESPERA -> EN_ATENCION.
+    // Acepta un cuerpo opcional con idConsultorio para asignar o confirmar el consultorio en el mismo paso.
+    @PatchMapping("/citas/{idCita}/atencion")
+    @PreAuthorize("hasAnyRole('ADMIN', 'CAJERO', 'VETERINARIO')")
+    @Operation(
+            summary = "Iniciar atención clínica en consultorio",
+            description = "Cambia el estado de la cita de EN_SALA_ESPERA a EN_ATENCION. Opcionalmente permite asignar consultorio. Si el usuario es VETERINARIO, solo aplica sobre sus citas asignadas."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Atención iniciada correctamente"),
+            @ApiResponse(responseCode = "400", description = "Consultorio inválido, inactivo, incompatible o faltante para un servicio que lo requiere"),
+            @ApiResponse(responseCode = "401", description = "Token JWT ausente o inválido"),
+            @ApiResponse(responseCode = "403", description = "Acceso denegado o veterinario intentando iniciar una cita que no le pertenece"),
+            @ApiResponse(responseCode = "404", description = "Cita o consultorio no encontrado"),
+            @ApiResponse(responseCode = "409", description = "Transición inválida, traslape de consultorio o veterinario/consultorio ya en atención")
+    })
+    public ResponseEntity<CitaRecepcionResponseDTO> iniciarAtencion(
+            @Parameter(description = "Identificador único de la cita", example = "12")
+            @PathVariable Integer idCita,
+            @Valid @RequestBody(required = false) IniciarAtencionRequestDTO dto,
+            Authentication authentication) {
+        return ResponseEntity.ok(recepcionService.iniciarAtencion(idCita, dto, authentication));
+    }
+
+    // Marca una cita como NO_SHOW cuando el cliente no se presentó tras la hora de inicio, liberando el horario.
+    @PatchMapping("/citas/{idCita}/no-show")
+    @PreAuthorize("hasAnyRole('ADMIN', 'CAJERO')")
+    @Operation(
+            summary = "Marcar cita como no presentado (NO_SHOW)",
+            description = "Cambia el estado de la cita de PENDIENTE a NO_SHOW y libera el horario. Solo está permitido si ya pasó la hora programada de inicio. Requiere rol ADMIN o CAJERO."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Cita marcada como NO_SHOW correctamente"),
+            @ApiResponse(responseCode = "400", description = "No se puede marcar NO_SHOW antes de la hora programada de inicio"),
+            @ApiResponse(responseCode = "401", description = "Token JWT ausente o inválido"),
+            @ApiResponse(responseCode = "403", description = "Acceso denegado: requiere rol ADMIN o CAJERO"),
+            @ApiResponse(responseCode = "404", description = "Cita no encontrada"),
+            @ApiResponse(responseCode = "409", description = "Transición inválida: la cita no está en estado PENDIENTE")
+    })
+    public ResponseEntity<CitaRecepcionResponseDTO> marcarNoShow(
+            @Parameter(description = "Identificador único de la cita", example = "12")
+            @PathVariable Integer idCita) {
+        return ResponseEntity.ok(recepcionService.marcarNoShow(idCita));
+    }
+
+    // Cancela una cita registrando obligatoriamente el motivo en motivo_cancelacion y liberando el horario.
+    @PatchMapping("/citas/{idCita}/cancelar")
+    @PreAuthorize("hasAnyRole('ADMIN', 'CAJERO', 'CLIENTE')")
+    @Operation(
+            summary = "Cancelar una cita con motivo obligatorio",
+            description = "Cambia el estado a CANCELADA registrando motivo_cancelacion. ADMIN y CAJERO pueden cancelar desde PENDIENTE o EN_SALA_ESPERA; CLIENTE solo sus citas propias en PENDIENTE."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Cita cancelada correctamente"),
+            @ApiResponse(responseCode = "400", description = "Motivo de cancelación ausente, vacío o mayor a 255 caracteres"),
+            @ApiResponse(responseCode = "401", description = "Token JWT ausente o inválido"),
+            @ApiResponse(responseCode = "403", description = "Acceso denegado o cliente intentando cancelar la cita de otro propietario"),
+            @ApiResponse(responseCode = "404", description = "Cita no encontrada"),
+            @ApiResponse(responseCode = "409", description = "No se puede cancelar la cita desde su estado actual")
+    })
+    public ResponseEntity<CitaRecepcionResponseDTO> cancelarCita(
+            @Parameter(description = "Identificador único de la cita", example = "12")
+            @PathVariable Integer idCita,
+            @Valid @RequestBody CancelarCitaRequestDTO dto,
+            Authentication authentication) {
+        return ResponseEntity.ok(recepcionService.cancelarCita(idCita, dto, authentication));
+    }
+
+    // Asigna o cambia el consultorio físico de una cita activa (PENDIENTE, EN_SALA_ESPERA o EN_ATENCION).
+    @PatchMapping("/citas/{idCita}/consultorio")
+    @PreAuthorize("hasAnyRole('ADMIN', 'CAJERO')")
+    @Operation(
+            summary = "Asignar o cambiar consultorio de una cita",
+            description = "Asigna un consultorio activo y compatible con el servicio de la cita, validando que no exista traslape horario ni otro paciente atendiéndose en ese consultorio. Requiere rol ADMIN o CAJERO."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Consultorio asignado correctamente"),
+            @ApiResponse(responseCode = "400", description = "Datos inválidos, consultorio desactivado o incompatible con el servicio"),
+            @ApiResponse(responseCode = "401", description = "Token JWT ausente o inválido"),
+            @ApiResponse(responseCode = "403", description = "Acceso denegado: requiere rol ADMIN o CAJERO"),
+            @ApiResponse(responseCode = "404", description = "Cita o consultorio no encontrado"),
+            @ApiResponse(responseCode = "409", description = "Cita en estado terminal o consultorio ocupado en ese horario")
+    })
+    public ResponseEntity<CitaRecepcionResponseDTO> asignarConsultorio(
+            @Parameter(description = "Identificador único de la cita", example = "12")
+            @PathVariable Integer idCita,
+            @Valid @RequestBody AsignarConsultorioRequestDTO dto) {
+        return ResponseEntity.ok(recepcionService.asignarConsultorio(idCita, dto));
+    }
+
+    // Actualiza las notas operativas de una cita no terminal.
+    @PatchMapping("/citas/{idCita}/notas")
+    @PreAuthorize("hasAnyRole('ADMIN', 'CAJERO', 'VETERINARIO')")
+    @Operation(
+            summary = "Actualizar notas operativas de una cita",
+            description = "Actualiza o limpia las notas de recepción de una cita no terminal. Si el usuario es VETERINARIO, solo puede editar sus propias citas asignadas."
+    )
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Notas actualizadas correctamente"),
+            @ApiResponse(responseCode = "400", description = "Notas exceden el límite de 2000 caracteres"),
+            @ApiResponse(responseCode = "401", description = "Token JWT ausente o inválido"),
+            @ApiResponse(responseCode = "403", description = "Acceso denegado o veterinario intentando editar una cita ajena"),
+            @ApiResponse(responseCode = "404", description = "Cita no encontrada"),
+            @ApiResponse(responseCode = "409", description = "No se pueden modificar notas de una cita en estado terminal")
+    })
+    public ResponseEntity<CitaRecepcionResponseDTO> actualizarNotas(
+            @Parameter(description = "Identificador único de la cita", example = "12")
+            @PathVariable Integer idCita,
+            @Valid @RequestBody ActualizarNotasCitaRequestDTO dto,
+            Authentication authentication) {
+        return ResponseEntity.ok(recepcionService.actualizarNotas(idCita, dto, authentication));
     }
 }
