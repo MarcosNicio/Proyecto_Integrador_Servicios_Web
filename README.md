@@ -201,7 +201,7 @@ export DB_PASSWORD="tu_contraseña"
 Si todo sale bien, al final aparece:
 
 ```
-[INFO] Tests run: 69, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 256, Failures: 0, Errors: 0, Skipped: 0
 [INFO] BUILD SUCCESS
 ```
 
@@ -220,8 +220,21 @@ Si todo sale bien, al final aparece:
 | `common.security.JwtAuthenticationFilterTest` | 13 | El filtro JWT: token válido, ausente, inventado, falsificado o vencido, usuario desactivado, roles (401/403) |
 | `auth.repository.UsuarioRepositoryTest` | 3 | El repositorio de usuarios contra la base |
 | `auth.controller.AuthControllerTest` | 10 | Login: credenciales correctas e incorrectas, cuenta desactivada, validaciones y uso del token |
+| `auth.controller.AuthMeTest` | 9 | `GET /api/auth/me` con tokens reales: perfil de cliente después del login, perfil de personal (veterinario y cajero), admin sin perfil, cuenta sin perfil, sin token, token inválido y cuenta desactivada (401), y login y registro siguen públicos |
 | `auth.controller.AuthRegistroTest` | 13 | Registro: crea usuario y cliente vinculados, contraseña cifrada, token, login posterior, correo repetido y contraseñas débiles |
 | `auth.service.AuthRegistroTransaccionTest` | 1 | Si falla la creación del cliente, tampoco se guarda el usuario |
+| `personal.controller.PersonalControllerTest` | 19 | Personal: alta de veterinario y cajero, login del empleado nuevo, correo normalizado y repetido, cédula obligatoria, roles no permitidos, filtros, edición, desactivar/reactivar y permisos por rol |
+| `servicios.controller.CategoriaServicioControllerTest` | 11 | Categorías de servicio: lista con y sin inactivas, detalle y 404, alta, nombre repetido (409), validaciones, edición, desactivar (409 si tiene servicios activos), reactivar y permisos por rol |
+| `servicios.controller.ServicioControllerTest` | 13 | Catálogo de servicios: alta, tipo de consultorio activo / inexistente / desactivado, nombre repetido en la categoría, categoría inexistente o desactivada, validaciones, filtros de la lista, edición, desactivar y reactivar (400 si su categoría está inactiva) y permisos por rol |
+| `servicios.controller.TarifaServicioControllerTest` | 17 | Tarifas y cotización: alta con especie normalizada, rangos contiguos, traslapes (409), validaciones, lista y filtro por especie, edición, borrado, cotización en los bordes de los rangos, precio base cuando ningún rango aplica y permisos por rol |
+| `agenda.controller.ConsultorioControllerTest` | 15 | Consultorios: lista inicial y filtros por tipo y estado, detalle con nombre del tipo y 404, alta con nombre normalizado, nombre repetido (409), tipo inexistente (404) o desactivado (400), validaciones, edición (cambio de tipo, conservar el propio nombre, tipo desactivado), desactivar y reactivar, reactivar con el tipo desactivado (409) y permisos por rol |
+| `agenda.controller.TipoConsultorioControllerTest` | 16 | Tipos de consultorio: lista con conteo de consultorios activos y filtro por estado, alta, nombre repetido (409), validaciones, edición, desactivar un tipo (409 si tiene consultorios o servicios activos, y los inactivos no cuentan), reactivar, el tipo desactivado deja de pasar la consulta del módulo de servicios y permisos por rol |
+| `agenda.controller.HorarioClinicaControllerTest` | 19 | Horario de la clínica: consulta por cualquier rol con sesión, 401 sin sesión, guardado sin segundos, reenvío tal cual del `GET`, semana incompleta o con día repetido, día fuera de rango, campos faltantes, cierre antes de la apertura, hora inválida, turnos que quedarían fuera (409, no se guarda nada, lista de varios, más de diez) y permisos por rol |
+| `agenda.repository.ConfigClinicaRepositoryTest` | 12 | Horario de la clínica, tipos de consultorio y consultorios contra la base: datos iniciales, búsquedas sin importar mayúsculas, filtros por tipo y activos, conteo de consultorios activos y reglas de la base (día repetido, cierre antes de la apertura, nombre de tipo repetido, consultorio sin tipo) |
+| `personal.controller.BloqueoDisponibilidadControllerTest` | 18 | Bloqueos: alta con fechas sin segundos, ausencia que ya empezó, lista sin terminados salvo `incluirPasados`, motivo inválido, fin antes del inicio, bloqueo ya terminado, bloqueos encimados (409), seguidos permitidos, edición, borrado, historial intocable, bloqueo de otra persona (404) y permisos por rol |
+| `personal.controller.HorarioPersonalControllerTest` | 25 | Turnos: alta con nombre del día y formato `HH:mm`, orden, segundos descartados, día fuera de rango, fin antes del inicio, turnos encimados (409), turnos seguidos permitidos, turnos fuera del horario de la clínica o en un día cerrado (409), turno que coincide exactamente con el horario, edición (sin chocar consigo mismo y hacia fuera del horario), borrado, turno de otra persona (404) y permisos por rol |
+| `personal.service.PersonalAltaTransaccionTest` | 1 | Si falla el perfil de personal, tampoco se guarda la cuenta |
+| `personal.repository.PersonalRepositoryTest` | 12 | Entidades de personal, turnos y bloqueos contra la base: vínculo con el usuario, filtros por rol, orden, bloqueos encimados y reglas de la base |
 
 #### Si algo falla
 
@@ -381,6 +394,504 @@ Ahora prueba cada caso. Todos muestran solo el código HTTP:
 | 14. Admin crea un antecedente | `201` |
 | 15. Mensaje | `No tienes permiso para acceder o modificar la información de otro cliente` |
 
+#### Personal (alta y gestión)
+
+Usa la misma función `Invoke-Api` y el `$token` del admin del caso 1.
+
+```powershell
+# 16. Alta de una veterinaria → 201
+$vet = @{ correo = "laura.prueba@veterinaria.com"; password = "Inicial123"; rol = "VETERINARIO"; nombre = "Laura"; apellidos = "Zamora"; telefono = "5551112222"; cedulaProfesional = "12345678"; especialidadEspecies = "Perros, Gatos" }
+$alta = Invoke-Api POST "/personal" $vet $token
+$alta.Codigo
+$idVet = $alta.Respuesta.idPersonal
+
+# 17. El mismo correo otra vez → 409
+(Invoke-Api POST "/personal" $vet $token).Codigo
+
+# 18. Veterinario sin cédula → 400 con el mensaje
+$sinCedula = $vet.Clone(); $sinCedula.correo = "otro.vet@veterinaria.com"; $sinCedula.Remove("cedulaProfesional")
+(Invoke-Api POST "/personal" $sinCedula $token).Respuesta.message
+
+# 19. Rol no permitido → 400 con el error del campo
+$rolMalo = $vet.Clone(); $rolMalo.correo = "otro.vet@veterinaria.com"; $rolMalo.rol = "ADMIN"
+(Invoke-Api POST "/personal" $rolMalo $token).Respuesta.errors
+
+# 20. Alta de un cajero (sin cédula) → 201
+(Invoke-Api POST "/personal" @{ correo = "pedro.prueba@veterinaria.com"; password = "Inicial123"; rol = "CAJERO"; nombre = "Pedro"; apellidos = "Alvarez"; telefono = "5553334444" } $token).Codigo
+
+# 21. Lista filtrada: solo veterinarios → solo aparece Laura
+(Invoke-Api GET "/personal?rol=VETERINARIO" -Token $token).Respuesta | Select-Object idPersonal, correo, rol, activo
+
+# 22. Editar el perfil → 200 con el teléfono nuevo
+(Invoke-Api PUT "/personal/$idVet" @{ nombre = "Laura"; apellidos = "Zamora"; telefono = "5559998888"; cedulaProfesional = "12345678" } $token).Respuesta.telefono
+
+# 23. La veterinaria inicia sesión y consulta su perfil → 200
+$tVet = (Invoke-Api POST "/auth/login" @{ correo = "laura.prueba@veterinaria.com"; password = "Inicial123" }).Respuesta.token
+(Invoke-Api GET "/personal/mi-perfil" -Token $tVet).Respuesta.correo
+
+# 24. La veterinaria intenta ver la lista del personal → 403
+(Invoke-Api GET "/personal" -Token $tVet).Codigo
+
+# 25. Desactivar → 204; su token deja de servir (401) y ya no puede iniciar sesión (403)
+(Invoke-Api PATCH "/personal/$idVet/desactivar" -Token $token).Codigo
+(Invoke-Api GET "/personal/mi-perfil" -Token $tVet).Codigo
+(Invoke-Api POST "/auth/login" @{ correo = "laura.prueba@veterinaria.com"; password = "Inicial123" }).Codigo
+
+# 26. Reactivar → 200 y vuelve a iniciar sesión
+(Invoke-Api PATCH "/personal/$idVet/reactivar" -Token $token).Respuesta.activo
+(Invoke-Api POST "/auth/login" @{ correo = "laura.prueba@veterinaria.com"; password = "Inicial123" }).Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 16. Alta de veterinaria | `201` |
+| 17. Correo repetido | `409` |
+| 18. Veterinario sin cédula | `La cédula profesional es obligatoria para veterinarios` |
+| 19. Rol `ADMIN` | Columna `rol`: `El rol debe ser VETERINARIO o CAJERO` |
+| 20. Alta de cajero sin cédula | `201` |
+| 21. Filtro por rol | Solo `laura.prueba@veterinaria.com`, con rol `VETERINARIO` |
+| 22. Edición | `5559998888` |
+| 23. Su propio perfil | `laura.prueba@veterinaria.com` |
+| 24. Veterinaria en la lista del personal | `403` |
+| 25. Desactivar | `204`, `401`, `403` |
+| 26. Reactivar | `True`, `200` |
+
+#### Horarios del personal
+
+Usa la misma función `Invoke-Api` y el `$token` del admin del caso 1. Primero da de alta a un veterinario para asignarle turnos:
+
+```powershell
+# 27. Alta de un veterinario para las pruebas → 201
+$alta = Invoke-Api POST "/personal" @{ correo = "mario.horarios@veterinaria.com"; password = "Inicial123"; rol = "VETERINARIO"; nombre = "Mario"; apellidos = "Horarios"; telefono = "5556667777"; cedulaProfesional = "87654321" } $token
+$alta.Codigo
+$idVet = $alta.Respuesta.idPersonal
+
+# 28. Turno del lunes de 08:00 a 14:00 → 201 con nombreDia "Lunes"
+$turno = Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 1; horaInicio = "08:00"; horaFin = "14:00" } $token
+$turno.Codigo
+$turno.Respuesta.nombreDia
+$idTurno = $turno.Respuesta.idHorario
+
+# 29. Turno que se encima (12:00-18:00) → 409 con el turno que choca
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 1; horaInicio = "12:00"; horaFin = "18:00" } $token).Respuesta.message
+
+# 30. Turno seguido (14:00-18:00) → 201
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 1; horaInicio = "14:00"; horaFin = "18:00" } $token).Codigo
+
+# 31. Fin antes del inicio → 400
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 2; horaInicio = "14:00"; horaFin = "08:00" } $token).Codigo
+
+# 32. Día 7 → 400 con el error del campo
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 7; horaInicio = "08:00"; horaFin = "14:00" } $token).Respuesta.errors
+
+# 33. Turno del sábado y lista de la semana → ordenada por día y hora
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 6; horaInicio = "09:00"; horaFin = "13:00" } $token).Codigo
+(Invoke-Api GET "/personal/$idVet/horarios" -Token $token).Respuesta | Select-Object nombreDia, horaInicio, horaFin
+
+# 34. Editar el turno del lunes para que termine a las 13:00 → 200
+(Invoke-Api PUT "/personal/$idVet/horarios/$idTurno" @{ diaSemana = 1; horaInicio = "08:00"; horaFin = "13:00" } $token).Respuesta.horaFin
+
+# 35. El veterinario consulta sus turnos → 3 turnos
+$tVet = (Invoke-Api POST "/auth/login" @{ correo = "mario.horarios@veterinaria.com"; password = "Inicial123" }).Respuesta.token
+(Invoke-Api GET "/personal/mi-perfil/horarios" -Token $tVet).Respuesta.Count
+
+# 36. El veterinario intenta agregarse un turno → 403
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 3; horaInicio = "08:00"; horaFin = "14:00" } $tVet).Codigo
+
+# 37. Borrar el turno del lunes → 204
+(Invoke-Api DELETE "/personal/$idVet/horarios/$idTurno" -Token $token).Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 27. Alta del veterinario | `201` |
+| 28. Turno del lunes | `201` y `Lunes` |
+| 29. Turno encimado | `El turno se encima con el turno del Lunes de 08:00 a 14:00` |
+| 30. Turno seguido | `201` |
+| 31. Fin antes del inicio | `400` |
+| 32. Día 7 | Columna `diaSemana`: `El día de la semana debe estar entre 0 (domingo) y 6 (sábado)` |
+| 33. Lista de la semana | `Lunes 08:00-14:00`, `Lunes 14:00-18:00`, `Sábado 09:00-13:00` |
+| 34. Edición | `13:00` |
+| 35. Sus turnos | `3` |
+| 36. El veterinario se agrega un turno | `403` |
+| 37. Borrar | `204` |
+
+#### Bloqueos de agenda
+
+Usa la misma función `Invoke-Api` y el `$token` del admin del caso 1. Primero da de alta a un veterinario:
+
+```powershell
+# 38. Alta de un veterinario para las pruebas → 201
+$alta = Invoke-Api POST "/personal" @{ correo = "sofia.bloqueos@veterinaria.com"; password = "Inicial123"; rol = "VETERINARIO"; nombre = "Sofía"; apellidos = "Bloqueos"; telefono = "5558889999"; cedulaProfesional = "11223344" } $token
+$alta.Codigo
+$idVet = $alta.Respuesta.idPersonal
+
+# 39. Vacaciones del 22 al 27 de diciembre de 2030 → 201
+$vac = Invoke-Api POST "/personal/$idVet/bloqueos" @{ fechaInicio = "2030-12-22T00:00"; fechaFin = "2030-12-27T00:00"; motivo = "PERSONAL"; notas = "Vacaciones" } $token
+$vac.Codigo
+$idVac = $vac.Respuesta.idBloqueo
+
+# 40. Cirugía que se encima con las vacaciones → 409 con el bloqueo que choca
+(Invoke-Api POST "/personal/$idVet/bloqueos" @{ fechaInicio = "2030-12-26T10:00"; fechaFin = "2030-12-26T14:00"; motivo = "CIRUGIA" } $token).Respuesta.message
+
+# 41. Día libre justo después de las vacaciones → 201
+(Invoke-Api POST "/personal/$idVet/bloqueos" @{ fechaInicio = "2030-12-27T00:00"; fechaFin = "2030-12-28T00:00"; motivo = "DIA_LIBRE" } $token).Codigo
+
+# 42. Bloqueo que ya terminó → 400
+(Invoke-Api POST "/personal/$idVet/bloqueos" @{ fechaInicio = "2020-01-01T08:00"; fechaFin = "2020-01-02T08:00"; motivo = "PERSONAL" } $token).Respuesta.message
+
+# 43. Motivo inválido → 400 con el error del campo
+(Invoke-Api POST "/personal/$idVet/bloqueos" @{ fechaInicio = "2030-11-01T08:00"; fechaFin = "2030-11-01T14:00"; motivo = "VACACIONES" } $token).Respuesta.errors
+
+# 44. Lista de bloqueos → ordenada por fecha
+(Invoke-Api GET "/personal/$idVet/bloqueos" -Token $token).Respuesta | Select-Object motivo, fechaInicio, fechaFin
+
+# 45. Alargar las vacaciones hasta el 29 → choca con el día libre del 27 → 409
+(Invoke-Api PUT "/personal/$idVet/bloqueos/$idVac" @{ fechaInicio = "2030-12-22T00:00"; fechaFin = "2030-12-29T00:00"; motivo = "PERSONAL" } $token).Codigo
+
+# 46. Adelantar el inicio de las vacaciones al 20 → 200
+(Invoke-Api PUT "/personal/$idVet/bloqueos/$idVac" @{ fechaInicio = "2030-12-20T00:00"; fechaFin = "2030-12-27T00:00"; motivo = "PERSONAL"; notas = "Vacaciones" } $token).Respuesta.fechaInicio
+
+# 47. La veterinaria consulta sus bloqueos → 2
+$tVet = (Invoke-Api POST "/auth/login" @{ correo = "sofia.bloqueos@veterinaria.com"; password = "Inicial123" }).Respuesta.token
+(Invoke-Api GET "/personal/mi-perfil/bloqueos" -Token $tVet).Respuesta.Count
+
+# 48. La veterinaria intenta registrarse un bloqueo → 403
+(Invoke-Api POST "/personal/$idVet/bloqueos" @{ fechaInicio = "2030-10-01T08:00"; fechaFin = "2030-10-01T14:00"; motivo = "CIRUGIA" } $tVet).Codigo
+
+# 49. Cancelar las vacaciones → 204
+(Invoke-Api DELETE "/personal/$idVet/bloqueos/$idVac" -Token $token).Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 38. Alta del veterinario | `201` |
+| 39. Vacaciones | `201` |
+| 40. Cirugía encimada | `El bloqueo se encima con otro bloqueo (PERSONAL) del 2030-12-22 00:00 al 2030-12-27 00:00` |
+| 41. Día libre seguido | `201` |
+| 42. Bloqueo ya terminado | `El bloqueo ya terminó: la fecha de fin debe ser futura` |
+| 43. Motivo inválido | Columna `motivo`: `El motivo debe ser PERSONAL, CIRUGIA o DIA_LIBRE` |
+| 44. Lista | `PERSONAL 2030-12-22T00:00 → 2030-12-27T00:00` y `DIA_LIBRE 2030-12-27T00:00 → 2030-12-28T00:00` |
+| 45. Alargar hasta chocar | `409` |
+| 46. Adelantar el inicio | `2030-12-20T00:00` |
+| 47. Sus bloqueos | `2` |
+| 48. La veterinaria se registra un bloqueo | `403` |
+| 49. Cancelar | `204` |
+
+#### Usuario que inició sesión (`/me`)
+
+Usa la misma función `Invoke-Api` y el `$token` del admin del caso 1.
+
+```powershell
+# 50. Admin → 200, rol ADMIN y sin perfiles
+$me = Invoke-Api GET "/auth/me" -Token $token
+$me.Codigo
+$me.Respuesta | Select-Object correo, rol, cliente, personal
+
+# 51. Sin token → 401 (aunque esté dentro de /api/auth)
+(Invoke-Api GET "/auth/me").Codigo
+
+# 52. Un cliente se registra, vuelve a iniciar sesión y obtiene su idCliente → número
+$null = Invoke-Api POST "/auth/registro" @{ correo = "ana.me@correo.com"; password = "MiClave123"; nombre = "Ana"; apellidos = "Me"; telefono = "5551230000" }
+$tCliente = (Invoke-Api POST "/auth/login" @{ correo = "ana.me@correo.com"; password = "MiClave123" }).Respuesta.token
+$meCliente = (Invoke-Api GET "/auth/me" -Token $tCliente).Respuesta
+$meCliente.cliente.idCliente
+
+# 53. Con ese idCliente consulta sus mascotas → 200
+(Invoke-Api GET "/mascotas/cliente/$($meCliente.cliente.idCliente)" -Token $tCliente).Codigo
+
+# 54. Un cajero obtiene su idPersonal → número
+$null = Invoke-Api POST "/personal" @{ correo = "caja.me@veterinaria.com"; password = "Inicial123"; rol = "CAJERO"; nombre = "Pedro"; apellidos = "Me"; telefono = "5553330000" } $token
+$tCajero = (Invoke-Api POST "/auth/login" @{ correo = "caja.me@veterinaria.com"; password = "Inicial123" }).Respuesta.token
+(Invoke-Api GET "/auth/me" -Token $tCajero).Respuesta.personal.idPersonal
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 50. Admin | `200`, `ADMIN`, `cliente` y `personal` vacíos |
+| 51. Sin token | `401` |
+| 52. Cliente después del login | Un número (su `idCliente`) |
+| 53. Sus mascotas con ese id | `200` |
+| 54. Cajero | Un número (su `idPersonal`) |
+
+#### Horario de la clínica
+
+Usa la misma función `Invoke-Api` y el `$token` del admin del caso 1. **Al terminar, el horario original se restablece** (caso 64).
+
+```powershell
+# 55. Consultar el horario → 7 días, de domingo a sábado. Se guarda una copia para restablecerlo al final
+$original = (Invoke-Api GET "/config/horarios-clinica" -Token $token).Respuesta
+$original | Select-Object nombreDia, horaApertura, horaCierre, laborable
+
+# 56. Cerrar el sábado a las 14:00 (todavía no hay turnos) → 200
+$nueva = $original | ForEach-Object { $d = $_.PSObject.Copy(); if ($d.diaSemana -eq 6) { $d.horaCierre = "14:00" }; $d }
+$r = Invoke-Api PUT "/config/horarios-clinica" $nueva $token
+$r.Codigo
+$r.Respuesta[6].horaCierre
+
+# 57. Alta de una veterinaria con un turno el sábado (10:00-13:00) y otro el domingo (09:00-12:00) → 201, 201, 201
+$alta = Invoke-Api POST "/personal" @{ correo = "marta.clinica@veterinaria.com"; password = "Inicial123"; rol = "VETERINARIO"; nombre = "Marta"; apellidos = "Clínica"; telefono = "5554443333"; cedulaProfesional = "55667788" } $token
+$alta.Codigo
+$idVet = $alta.Respuesta.idPersonal
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 6; horaInicio = "10:00"; horaFin = "13:00" } $token).Codigo
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 0; horaInicio = "09:00"; horaFin = "12:00" } $token).Codigo
+
+# 58. Cerrar el sábado a las 12:00 dejaría fuera el turno de Marta → 409 con el turno afectado
+$recorte = $nueva | ForEach-Object { $d = $_.PSObject.Copy(); if ($d.diaSemana -eq 6) { $d.horaCierre = "12:00" }; $d }
+(Invoke-Api PUT "/config/horarios-clinica" $recorte $token).Respuesta.message
+
+# 59. Dejar el domingo como no laborable también dejaría fuera su turno → 409
+$domingoCerrado = $nueva | ForEach-Object { $d = $_.PSObject.Copy(); if ($d.diaSemana -eq 0) { $d.laborable = $false }; $d }
+(Invoke-Api PUT "/config/horarios-clinica" $domingoCerrado $token).Respuesta.message
+
+# 60. No se guardó nada de los dos intentos → domingo sigue laborable y el sábado cierra a las 14:00
+(Invoke-Api GET "/config/horarios-clinica" -Token $token).Respuesta | Where-Object diaSemana -in 0, 6 | Select-Object nombreDia, horaCierre, laborable
+
+# 61. Cierre antes de la apertura → 400 con el día afectado
+$malo = $nueva | ForEach-Object { $d = $_.PSObject.Copy(); if ($d.diaSemana -eq 1) { $d.horaApertura = "20:00"; $d.horaCierre = "08:00" }; $d }
+(Invoke-Api PUT "/config/horarios-clinica" $malo $token).Respuesta.message
+
+# 62. Menos de 7 días → 400
+(Invoke-Api PUT "/config/horarios-clinica" ($original | Select-Object -First 6) $token).Respuesta.message
+
+# 63. La veterinaria consulta el horario → 200, pero no puede modificarlo → 403
+$tVet = (Invoke-Api POST "/auth/login" @{ correo = "marta.clinica@veterinaria.com"; password = "Inicial123" }).Respuesta.token
+(Invoke-Api GET "/config/horarios-clinica" -Token $tVet).Codigo
+(Invoke-Api PUT "/config/horarios-clinica" $original $tVet).Codigo
+
+# 64. Restablecer el horario original → 200 (sus turnos caben en el horario original)
+(Invoke-Api PUT "/config/horarios-clinica" $original $token).Codigo
+(Invoke-Api GET "/config/horarios-clinica" -Token $token).Respuesta | Select-Object nombreDia, horaApertura, horaCierre, laborable
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 55. Consultar | Los 7 días, de `Domingo` a `Sábado` |
+| 56. Cerrar el sábado a las 14:00 | `200` y `14:00` |
+| 57. Alta y turnos | `201`, `201`, `201` |
+| 58. Sábado cierra a las 12:00 | `No se guardó el horario: 1 turno quedaría fuera del horario de la clínica: Marta Clínica, Sábado 10:00-13:00. Ajusta o borra esos turnos y vuelve a intentarlo.` |
+| 59. Domingo no laborable | El mismo mensaje, con `Marta Clínica, Domingo 09:00-12:00` |
+| 60. Nada se guardó | Domingo `14:00` y `True`; sábado `14:00` y `True` |
+| 61. Cierre antes de la apertura | `El día Lunes: la hora de cierre debe ser posterior a la hora de apertura` |
+| 62. Menos de 7 días | `Debes enviar el horario de los 7 días de la semana (0 = domingo … 6 = sábado), cada uno una sola vez` |
+| 63. La veterinaria | `200` al consultar, `403` al modificar |
+| 64. Restablecer | `200` y el horario como estaba al inicio |
+
+#### Turnos dentro del horario de la clínica
+
+Usa la misma función `Invoke-Api` y el `$token` del admin del caso 1. Con el horario original: domingo de 09:00 a 14:00, lunes a viernes de 08:00 a 20:00 y sábado de 08:00 a 18:00.
+
+```powershell
+# 65. Alta de una veterinaria para las pruebas → 201
+$alta = Invoke-Api POST "/personal" @{ correo = "nora.turnos@veterinaria.com"; password = "Inicial123"; rol = "VETERINARIO"; nombre = "Nora"; apellidos = "Turnos"; telefono = "5557778888"; cedulaProfesional = "99887766" } $token
+$alta.Codigo
+$idVet = $alta.Respuesta.idPersonal
+
+# 66. Turno del domingo que empieza antes de que abra la clínica (08:00-12:00) → 409
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 0; horaInicio = "08:00"; horaFin = "12:00" } $token).Respuesta.message
+
+# 67. Turno del sábado que termina después del cierre (10:00-19:00) → 409
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 6; horaInicio = "10:00"; horaFin = "19:00" } $token).Respuesta.message
+
+# 68. Turno que coincide exactamente con el horario del domingo (09:00-14:00) → 201
+$turno = Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 0; horaInicio = "09:00"; horaFin = "14:00" } $token
+$turno.Codigo
+$idTurno = $turno.Respuesta.idHorario
+
+# 69. Editar ese turno para que empiece a las 08:00 (antes de abrir) → 409; a las 10:00 → 200
+(Invoke-Api PUT "/personal/$idVet/horarios/$idTurno" @{ diaSemana = 0; horaInicio = "08:00"; horaFin = "14:00" } $token).Codigo
+(Invoke-Api PUT "/personal/$idVet/horarios/$idTurno" @{ diaSemana = 0; horaInicio = "10:00"; horaFin = "14:00" } $token).Codigo
+
+# 70. Dejar el domingo como no laborable → 409 por el turno de Nora (Parte "Horario de la clínica");
+#     se borra el turno, se cierra el domingo → 200, y ya no se puede asignar un turno ese día → 409
+$original = (Invoke-Api GET "/config/horarios-clinica" -Token $token).Respuesta
+$domingoCerrado = $original | ForEach-Object { $d = $_.PSObject.Copy(); if ($d.diaSemana -eq 0) { $d.laborable = $false }; $d }
+(Invoke-Api PUT "/config/horarios-clinica" $domingoCerrado $token).Codigo
+(Invoke-Api DELETE "/personal/$idVet/horarios/$idTurno" -Token $token).Codigo
+(Invoke-Api PUT "/config/horarios-clinica" $domingoCerrado $token).Codigo
+(Invoke-Api POST "/personal/$idVet/horarios" @{ diaSemana = 0; horaInicio = "09:00"; horaFin = "12:00" } $token).Respuesta.message
+
+# Restablecer el horario original → 200
+(Invoke-Api PUT "/config/horarios-clinica" $original $token).Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 65. Alta de la veterinaria | `201` |
+| 66. Empieza antes de la apertura | `El turno queda fuera del horario de la clínica del Domingo (09:00 a 14:00)` |
+| 67. Termina después del cierre | `El turno queda fuera del horario de la clínica del Sábado (08:00 a 18:00)` |
+| 68. Coincide con el horario | `201` |
+| 69. Editar hacia fuera / dentro | `409`, `200` |
+| 70. Cerrar el domingo | `409` (hay un turno), `204` (se borra), `200` (se cierra), `La clínica no abre el Domingo: no se puede asignar un turno ese día`, y `200` al restablecer |
+
+#### Tipos de consultorio y consultorios
+
+Usa la misma función `Invoke-Api` y el `$token` del admin del caso 1. Los datos de prueba terminan en "Manual" para borrarlos al final.
+
+```powershell
+# 71. Listar los tipos → Consulta (2 consultorios activos), Cirugía (1) y Estética (1)
+(Invoke-Api GET "/consultorios/tipos" -Token $token).Respuesta | Select-Object idTipoConsultorio, nombre, activo, consultoriosActivos
+
+# 72. Crear un tipo → 201; el mismo nombre con otras mayúsculas y espacios → 409
+$tipo = Invoke-Api POST "/consultorios/tipos" @{ nombre = "Rayos X Manual"; descripcion = "Diagnóstico por imagen" } $token
+$tipo.Codigo
+$idTipo = $tipo.Respuesta.idTipoConsultorio
+(Invoke-Api POST "/consultorios/tipos" @{ nombre = " rayos x MANUAL " } $token).Respuesta.message
+
+# 73. Crear un consultorio de ese tipo → 201 con el nombre del tipo; nombre repetido → 409; tipo inexistente → 404
+$sala = Invoke-Api POST "/consultorios" @{ nombre = "Sala RX Manual"; idTipoConsultorio = $idTipo } $token
+$sala.Codigo
+$sala.Respuesta.nombreTipo
+$idSala = $sala.Respuesta.idConsultorio
+(Invoke-Api POST "/consultorios" @{ nombre = "sala rx manual"; idTipoConsultorio = $idTipo } $token).Respuesta.message
+(Invoke-Api POST "/consultorios" @{ nombre = "Otra sala Manual"; idTipoConsultorio = 999999 } $token).Codigo
+
+# 74. Filtrar los consultorios por tipo → solo la sala nueva
+(Invoke-Api GET "/consultorios?idTipo=$idTipo" -Token $token).Respuesta | Select-Object nombre, nombreTipo, activo
+
+# 75. Desactivar el tipo con un consultorio activo → 409; desactivar la sala → 204; ahora el tipo → 204
+(Invoke-Api PATCH "/consultorios/tipos/$idTipo/desactivar" -Token $token).Respuesta.message
+(Invoke-Api PATCH "/consultorios/$idSala/desactivar" -Token $token).Codigo
+(Invoke-Api PATCH "/consultorios/tipos/$idTipo/desactivar" -Token $token).Codigo
+
+# 76. Con el tipo desactivado no se crea otra sala (400) ni se reactiva la sala (409)
+(Invoke-Api POST "/consultorios" @{ nombre = "Sala RX 2 Manual"; idTipoConsultorio = $idTipo } $token).Respuesta.message
+(Invoke-Api PATCH "/consultorios/$idSala/reactivar" -Token $token).Respuesta.message
+
+# 77. Reactivar el tipo (200) y después la sala (200)
+(Invoke-Api PATCH "/consultorios/tipos/$idTipo/reactivar" -Token $token).Codigo
+(Invoke-Api PATCH "/consultorios/$idSala/reactivar" -Token $token).Codigo
+
+# 78. Un cajero consulta los consultorios (200) pero no puede crear (403)
+$null = Invoke-Api POST "/personal" @{ correo = "ines.consultorios@veterinaria.com"; password = "Inicial123"; rol = "CAJERO"; nombre = "Inés"; apellidos = "Consultorios"; telefono = "5552221111" } $token
+$tCajero = (Invoke-Api POST "/auth/login" @{ correo = "ines.consultorios@veterinaria.com"; password = "Inicial123" }).Respuesta.token
+(Invoke-Api GET "/consultorios" -Token $tCajero).Codigo
+(Invoke-Api POST "/consultorios" @{ nombre = "Sala Cajero Manual"; idTipoConsultorio = $idTipo } $tCajero).Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 71. Tipos | Consulta `2`, Cirugía `1` y Estética `1` consultorios activos |
+| 72. Crear tipo | `201`; el repetido: `Ya existe un tipo de consultorio con el nombre 'rayos x MANUAL'` |
+| 73. Crear consultorio | `201` y `Rayos X Manual`; el repetido: `Ya existe un consultorio con el nombre 'sala rx manual'`; tipo inexistente: `404` |
+| 74. Filtro por tipo | Solo `Sala RX Manual`, de `Rayos X Manual`, activa |
+| 75. Desactivar | `No se puede desactivar el tipo 'Rayos X Manual': tiene 1 consultorio(s) activo(s). Desactiva primero sus consultorios`, `204`, `204` |
+| 76. Tipo desactivado | `El tipo de consultorio 'Rayos X Manual' está desactivado` y `No se puede reactivar el consultorio 'Sala RX Manual': su tipo 'Rayos X Manual' está desactivado. Reactiva primero el tipo` |
+| 77. Reactivar | `200`, `200` |
+| 78. Cajero | `200` al consultar, `403` al crear |
+
+#### Servicios, tarifas y cotización
+
+Usa la misma función `Invoke-Api` y el `$token` del admin del caso 1. Los datos de prueba terminan en "Manual" para borrarlos al final.
+
+```powershell
+# 79. Listar las categorías → las 5 iniciales: Consulta General, Vacunación, Estética, Urgencia y Cirugía
+(Invoke-Api GET "/categorias-servicio" -Token $token).Respuesta | Select-Object idCategoria, nombre, activo
+
+# 80. Crear una categoría → 201; repetida con otras mayúsculas y espacios → 409
+$cat = Invoke-Api POST "/categorias-servicio" @{ nombre = "Radiografías Manual"; descripcion = "Imagen" } $token
+$cat.Codigo
+$idCat = $cat.Respuesta.idCategoria
+(Invoke-Api POST "/categorias-servicio" @{ nombre = " RADIOGRAFÍAS manual " } $token).Codigo
+
+# 81. Crear un servicio con tipo de consultorio activo → 201; repetido → 409; duración 0 → 400; categoría inexistente → 404
+$idTipoConsulta = ((Invoke-Api GET "/consultorios/tipos" -Token $token).Respuesta | Where-Object nombre -eq "Consulta").idTipoConsultorio
+$srv = Invoke-Api POST "/servicios" @{ idCategoria = $idCat; nombre = "Radiografía simple Manual"; descripcion = "Una placa"; duracionMinutos = 20; precioBase = 300.50; idTipoConsultorio = $idTipoConsulta } $token
+$srv.Codigo
+$idSrv = $srv.Respuesta.idServicio
+(Invoke-Api POST "/servicios" @{ idCategoria = $idCat; nombre = "radiografía simple manual"; duracionMinutos = 20; precioBase = 100 } $token).Codigo
+(Invoke-Api POST "/servicios" @{ idCategoria = $idCat; nombre = "Otra Manual"; duracionMinutos = 0; precioBase = 100 } $token).Codigo
+(Invoke-Api POST "/servicios" @{ idCategoria = 999999; nombre = "Otra Manual"; duracionMinutos = 20; precioBase = 100 } $token).Codigo
+
+# 82. Un tipo de consultorio desactivado no se acepta en un servicio → 404 (integración con consultorios)
+$idTipoOff = (Invoke-Api POST "/consultorios/tipos" @{ nombre = "Tipo Desactivado Manual" } $token).Respuesta.idTipoConsultorio
+$null = Invoke-Api PATCH "/consultorios/tipos/$idTipoOff/desactivar" -Token $token
+(Invoke-Api POST "/servicios" @{ idCategoria = $idCat; nombre = "Con tipo apagado Manual"; duracionMinutos = 20; precioBase = 100; idTipoConsultorio = $idTipoOff } $token).Respuesta.message
+
+# 83. Tarifas de Perro: 0-10 y 10-25 → 201 y 201 (contiguas); 5-15 se encima → 409
+$t1 = Invoke-Api POST "/servicios/$idSrv/tarifas" @{ especie = "perro"; pesoMinKg = 0; pesoMaxKg = 10; precioCalculado = 210 } $token
+$t1.Codigo
+$t1.Respuesta.especie
+(Invoke-Api POST "/servicios/$idSrv/tarifas" @{ especie = "Perro"; pesoMinKg = 10; pesoMaxKg = 25; precioCalculado = 350 } $token).Codigo
+(Invoke-Api POST "/servicios/$idSrv/tarifas" @{ especie = "Perro"; pesoMinKg = 5; pesoMaxKg = 15; precioCalculado = 1 } $token).Respuesta.message
+
+# 84. Cotizar: 5 kg → 210; 10 kg → 350; 25 kg y 40 kg → precio base; hámster → precio base
+foreach ($caso in @(@("Perro", 5), @("Perro", 10), @("Perro", 25), @("Perro", 40), @("Hámster", 1))) {
+    $c = (Invoke-Api GET "/servicios/$idSrv/calcular-precio?especie=$($caso[0])&pesoKg=$($caso[1])" -Token $token).Respuesta
+    "{0} {1} kg -> {2} (tarifaAplicada: {3})" -f $caso[0], $caso[1], $c.precioFinal, $c.tarifaAplicada
+}
+
+# 85. Cubrir los pesos altos con otro rango (25-100 = 500) → 201; ahora 25 kg y 40 kg cobran 500
+(Invoke-Api POST "/servicios/$idSrv/tarifas" @{ especie = "Perro"; pesoMinKg = 25; pesoMaxKg = 100; precioCalculado = 500 } $token).Codigo
+(Invoke-Api GET "/servicios/$idSrv/calcular-precio?especie=Perro&pesoKg=40" -Token $token).Respuesta.precioFinal
+
+# 86. Desactivar la categoría con el servicio activo → 409; desactivar el servicio → 204; ahora la categoría → 204
+(Invoke-Api DELETE "/categorias-servicio/$idCat" -Token $token).Respuesta.message
+(Invoke-Api DELETE "/servicios/$idSrv" -Token $token).Codigo
+(Invoke-Api DELETE "/categorias-servicio/$idCat" -Token $token).Codigo
+
+# 87. Con la categoría desactivada: no se reactiva el servicio (400); se reactiva la categoría (200) y luego el servicio (200)
+(Invoke-Api PATCH "/servicios/$idSrv/reactivar" -Token $token).Respuesta.message
+(Invoke-Api PATCH "/categorias-servicio/$idCat/reactivar" -Token $token).Codigo
+(Invoke-Api PATCH "/servicios/$idSrv/reactivar" -Token $token).Codigo
+
+# 88. Un cajero consulta y cotiza (200), pero no puede crear (403)
+$null = Invoke-Api POST "/personal" @{ correo = "rosa.servicios@veterinaria.com"; password = "Inicial123"; rol = "CAJERO"; nombre = "Rosa"; apellidos = "Servicios"; telefono = "5553332222" } $token
+$tCajero = (Invoke-Api POST "/auth/login" @{ correo = "rosa.servicios@veterinaria.com"; password = "Inicial123" }).Respuesta.token
+(Invoke-Api GET "/servicios" -Token $tCajero).Codigo
+(Invoke-Api GET "/servicios/$idSrv/calcular-precio?especie=Perro&pesoKg=5" -Token $tCajero).Codigo
+(Invoke-Api POST "/servicios" @{ idCategoria = $idCat; nombre = "Cajero Manual"; duracionMinutos = 20; precioBase = 100 } $tCajero).Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 79. Categorías | Consulta General, Vacunación, Estética, Urgencia y Cirugía |
+| 80. Crear categoría | `201` y `409` |
+| 81. Crear servicio | `201`, `409`, `400`, `404` |
+| 82. Tipo desactivado | `No se encontró un tipo de consultorio activo con ID: …` |
+| 83. Tarifas | `201` y `PERRO`; `201` (10-25 contigua); `El rango de peso (5 kg - 15 kg) para la especie 'PERRO' se traslapa con una tarifa existente en este servicio` |
+| 84. Cotizar | Perro 5 kg `210` (true); Perro 10 kg `350` (true); Perro 25 kg `300.50` (false); Perro 40 kg `300.50` (false); Hámster 1 kg `300.50` (false) |
+| 85. Cubrir pesos altos | `201` y `500` |
+| 86. Desactivar | `No se puede desactivar la categoría 'Radiografías Manual': tiene 1 servicio(s) activo(s). Desactiva primero sus servicios`, `204`, `204` |
+| 87. Reactivar | `No se puede reactivar el servicio porque su categoría 'Radiografías Manual' se encuentra inactiva`, `200`, `200` |
+| 88. Cajero | `200`, `200`, `403` |
+
+#### Tipo de consultorio en uso por un servicio
+
+Usa la misma función `Invoke-Api` y el `$token` del admin del caso 1. Un tipo que usan servicios activos no se puede desactivar.
+
+```powershell
+# 89. Crear un tipo sin consultorios y un servicio activo que lo usa → 201 y 201
+$idTipo = (Invoke-Api POST "/consultorios/tipos" @{ nombre = "Tipo En Uso Manual" } $token).Respuesta.idTipoConsultorio
+$srv = Invoke-Api POST "/servicios" @{ idCategoria = 1; nombre = "Servicio En Uso Manual"; duracionMinutos = 20; precioBase = 100; idTipoConsultorio = $idTipo } $token
+$srv.Codigo
+$idSrv = $srv.Respuesta.idServicio
+
+# 90. Desactivar el tipo mientras el servicio está activo → 409 con el número de servicios
+(Invoke-Api PATCH "/consultorios/tipos/$idTipo/desactivar" -Token $token).Respuesta.message
+
+# 91. Desactivar el servicio → 204; ahora sí se puede desactivar el tipo → 204
+(Invoke-Api DELETE "/servicios/$idSrv" -Token $token).Codigo
+(Invoke-Api PATCH "/consultorios/tipos/$idTipo/desactivar" -Token $token).Codigo
+
+# 92. Reactivar el tipo → 200, y reactivar el servicio → 200 (su tipo vuelve a estar activo)
+(Invoke-Api PATCH "/consultorios/tipos/$idTipo/reactivar" -Token $token).Codigo
+(Invoke-Api PATCH "/servicios/$idSrv/reactivar" -Token $token).Codigo
+
+# 93. Con el servicio activo otra vez, cambiarle el tipo libera el tipo anterior → 200 y luego 204
+$idConsulta = ((Invoke-Api GET "/consultorios/tipos" -Token $token).Respuesta | Where-Object nombre -eq "Consulta").idTipoConsultorio
+(Invoke-Api PUT "/servicios/$idSrv" @{ idCategoria = 1; nombre = "Servicio En Uso Manual"; duracionMinutos = 20; precioBase = 100; idTipoConsultorio = $idConsulta } $token).Codigo
+(Invoke-Api PATCH "/consultorios/tipos/$idTipo/desactivar" -Token $token).Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 89. Tipo y servicio | `201` |
+| 90. Desactivar el tipo en uso | `No se puede desactivar el tipo 'Tipo En Uso Manual': lo usan 1 servicio(s) activo(s). Desactiva o cambia primero esos servicios` |
+| 91. Desactivar servicio y luego el tipo | `204`, `204` |
+| 92. Reactivar | `200`, `200` |
+| 93. Cambiarle el tipo al servicio | `200` y `204` |
+
 #### Borrar las cuentas de prueba
 
 Las pruebas manuales **sí guardan datos**. Para borrar una cuenta de prueba (primero su perfil de cliente, después el usuario):
@@ -393,6 +904,30 @@ Para las pruebas de roles (Ana, Beto y el cajero) hay que borrar también sus ma
 
 ```bash
 psql -U postgres -h localhost -p 5433 -d veterinaria_db -c "DELETE FROM antecedentes_clinicos WHERE id_mascota IN (SELECT m.id_mascota FROM mascotas m JOIN clientes c ON c.id_cliente = m.id_cliente JOIN usuarios u ON u.id_usuario = c.id_usuario WHERE u.correo LIKE '%.roles@correo.com'); DELETE FROM mascotas WHERE id_cliente IN (SELECT c.id_cliente FROM clientes c JOIN usuarios u ON u.id_usuario = c.id_usuario WHERE u.correo LIKE '%.roles@correo.com'); DELETE FROM clientes WHERE id_usuario IN (SELECT id_usuario FROM usuarios WHERE correo LIKE '%.roles@correo.com'); DELETE FROM usuarios WHERE correo LIKE '%.roles@correo.com';"
+```
+
+Para el cliente de la prueba de `/me`:
+
+```bash
+psql -U postgres -h localhost -p 5433 -d veterinaria_db -c "DELETE FROM clientes WHERE id_usuario = (SELECT id_usuario FROM usuarios WHERE correo = 'ana.me@correo.com'); DELETE FROM usuarios WHERE correo = 'ana.me@correo.com';"
+```
+
+Para los tipos y consultorios de prueba (la API no los borra, solo los desactiva; se borran primero los servicios que los usan, después los consultorios y al final el tipo):
+
+```bash
+psql -U postgres -h localhost -p 5433 -d veterinaria_db -c "DELETE FROM servicios WHERE nombre LIKE '%Manual'; DELETE FROM consultorios WHERE nombre LIKE '%Manual'; DELETE FROM tipos_consultorio WHERE nombre LIKE '%Manual';"
+```
+
+Para los servicios y categorías de prueba (la API no los borra, solo los desactiva; sus tarifas se borran solas). Se borran primero los servicios, después las categorías y, al final, el tipo de consultorio de prueba:
+
+```bash
+psql -U postgres -h localhost -p 5433 -d veterinaria_db -c "DELETE FROM servicios WHERE nombre LIKE '%Manual'; DELETE FROM categorias_servicio WHERE nombre LIKE '%Manual'; DELETE FROM tipos_consultorio WHERE nombre LIKE '%Manual';"
+```
+
+Para el personal de prueba basta con borrar sus usuarios: su perfil, turnos y bloqueos se borran solos (`ON DELETE CASCADE`):
+
+```bash
+psql -U postgres -h localhost -p 5433 -d veterinaria_db -c "DELETE FROM usuarios WHERE correo IN ('laura.prueba@veterinaria.com', 'pedro.prueba@veterinaria.com', 'mario.horarios@veterinaria.com', 'sofia.bloqueos@veterinaria.com', 'caja.me@veterinaria.com', 'marta.clinica@veterinaria.com', 'nora.turnos@veterinaria.com', 'ines.consultorios@veterinaria.com', 'rosa.servicios@veterinaria.com');"
 ```
 
 ## Documentación de la API (Swagger UI)
@@ -655,6 +1190,55 @@ Responde **201**:
 
 > **Folios:** los números de folio pueden saltarse (por ejemplo, de `CLI-0003` a `CLI-0009`). Es normal: PostgreSQL no reutiliza los ids de registros que se deshicieron, como los de las pruebas automáticas.
 
+### Usuario que inició sesión: `GET /api/auth/me`
+
+Devuelve la cuenta del token y su perfil según el rol. El frontend lo llama **justo después del login**: el login solo devuelve el correo y el rol, y aquí obtiene el `idCliente` o el `idPersonal` que necesitan los demás endpoints (por ejemplo, `GET /api/mascotas/cliente/{idCliente}` para "Mis mascotas").
+
+```http
+GET /api/auth/me
+Authorization: Bearer <token>
+```
+
+Respuesta `200` de un **cliente**:
+
+```json
+{
+  "idUsuario": 5,
+  "correo": "ana.lopez@correo.com",
+  "rol": "CLIENTE",
+  "activo": true,
+  "cliente": {
+    "idCliente": 3,
+    "codigoCliente": "CLI-0003",
+    "idUsuario": 5,
+    "nombre": "Ana",
+    "apellidos": "López Pérez",
+    "telefono": "5551234567",
+    "direccion": null,
+    "responsivaUrl": null,
+    "responsablesExtra": [],
+    "mascotas": []
+  },
+  "personal": null
+}
+```
+
+| Rol | `cliente` | `personal` |
+|---|---|---|
+| `CLIENTE` | Su perfil de cliente (el mismo formato que `GET /api/clientes/{id}`) | `null` |
+| `VETERINARIO`, `CAJERO` | `null` | Su perfil de personal (el mismo formato que `GET /api/personal/{id}`) |
+| `ADMIN` | `null` | `null` |
+
+- Si la cuenta no tiene perfil (por ejemplo, un cliente cuyo perfil se borró), ese campo llega en `null` en lugar de dar error.
+- Nunca incluye la contraseña.
+
+| Situación | Respuesta |
+|---|---|
+| Token válido de una cuenta activa | `200` |
+| Sin token | `401` `Se requiere iniciar sesión para acceder a este recurso` |
+| Token alterado o vencido | `401` `El token es inválido o ha expirado` |
+| La cuenta se desactivó después del login | `401` `El usuario no existe o está desactivado` |
+
 ### Seguridad (Spring Security)
 
 La configuración está en `common/security/SecurityConfig.java`. Spring Security revisa cada petición **antes** de que llegue a los controladores:
@@ -662,6 +1246,7 @@ La configuración está en `common/security/SecurityConfig.java`. Spring Securit
 | Regla | Detalle |
 |---|---|
 | Rutas públicas (sin token) | `/api/auth/**` (login y registro) y Swagger (`/swagger-ui/**`, `/v3/api-docs/**`) |
+| Excepción | `/api/auth/me` **sí** requiere token. La regla va antes que las rutas públicas, porque Spring aplica la primera que coincide |
 | Resto de la API | Requiere un token JWT válido |
 | Sesiones | No se usan (*stateless*): cada petición trae su token JWT |
 | CSRF | Desactivado: solo aplica a sesiones con cookies, y aquí el token va en el header |
@@ -757,3 +1342,523 @@ class MiControladorTest { ... }
 @WithMockUser(roles = "ADMIN")      // usuario con rol ADMIN
 void adminPuedeEliminar() { ... }
 ```
+
+## Módulo de personal (`personal`)
+
+Gestiona a los empleados de la clínica (veterinarios y cajeros), sus turnos semanales y los bloqueos de su agenda. La agenda del Sprint 3 usará estos datos para calcular los horarios libres de cada veterinario.
+
+> **Estado:** módulo completo: entidades y repositorios, alta y gestión del personal, horarios y bloqueos de agenda.
+
+### Entidades
+
+| Entidad | Tabla | Qué guarda |
+|---|---|---|
+| `Personal` | `PERSONAL` | Perfil del empleado: nombre, apellidos, teléfono, cédula profesional y especies que atiende. Está vinculado a **una** cuenta de `USUARIOS` |
+| `HorarioPersonal` | `HORARIOS_PERSONAL` | Un turno de trabajo: día de la semana, hora de inicio y hora de fin. Una persona puede tener varios turnos el mismo día |
+| `BloqueoDisponibilidad` | `BLOQUEOS_DISPONIBILIDAD` | Un periodo en que la persona no está disponible: fecha y hora de inicio y de fin, motivo y notas |
+| `MotivoBloqueo` (enum) | | `PERSONAL`, `CIRUGIA`, `DIA_LIBRE` |
+
+- **Días de la semana:** `0` = domingo, `1` = lunes … `6` = sábado, la misma numeración que `HORARIOS_CLINICA`.
+- **Correo, rol y estado activo:** vienen de la cuenta en `USUARIOS`, porque `PERSONAL` no tiene columna `activo`. Dar de baja a un empleado es desactivar su usuario, y el filtro JWT ya le impide iniciar sesión.
+- **Reglas que ya cuida la base:** un usuario solo puede tener un perfil de personal, el fin de un turno o bloqueo debe ser posterior a su inicio, y el día debe estar entre 0 y 6.
+
+### Repositorios
+
+| Repositorio | Búsquedas |
+|---|---|
+| `PersonalRepository` | Por cuenta de usuario (`findByUsuarioIdUsuario`), por correo de quien inició sesión (`findByUsuarioCorreo`), si una cuenta ya tiene perfil (`existsByUsuarioIdUsuario`), todo el personal o solo un rol, ordenados por apellidos |
+| `HorarioPersonalRepository` | Turnos de una persona (toda la semana o un día) y un turno solo si pertenece a esa persona |
+| `BloqueoDisponibilidadRepository` | Bloqueos de una persona (todos o solo los que aún no terminan), un bloqueo solo si pertenece a esa persona, y `buscarEncimados` |
+
+`buscarEncimados(idPersonal, inicio, fin)` devuelve los bloqueos de esa persona que chocan con el rango indicado. Dos rangos chocan si cada uno empieza antes de que termine el otro. Si uno termina justo cuando empieza el otro (10:00-12:00 y 12:00-14:00), **no** chocan. Lo usarán la validación de bloqueos y la agenda.
+
+### Endpoints del personal
+
+| Método y ruta | Quién | Qué hace | Respuesta |
+|---|---|---|---|
+| `POST /api/personal` | ADMIN | Da de alta a un veterinario o cajero: crea su cuenta y su perfil en una sola operación | `201` |
+| `GET /api/personal` | ADMIN | Lista al personal ordenado por apellidos. Filtros opcionales: `?rol=VETERINARIO` o `CAJERO`, `?activo=true` o `false` | `200` |
+| `GET /api/personal/{id}` | ADMIN | Detalle de un empleado | `200` / `404` |
+| `PUT /api/personal/{id}` | ADMIN | Edita nombre, apellidos, teléfono, cédula y especies | `200` |
+| `PATCH /api/personal/{id}/desactivar` | ADMIN | Desactiva su cuenta: no puede iniciar sesión y su token deja de servir. Sus datos se conservan | `204` |
+| `PATCH /api/personal/{id}/reactivar` | ADMIN | Vuelve a activar su cuenta | `200` |
+| `GET /api/personal/mi-perfil` | VETERINARIO, CAJERO | El empleado consulta **su propio** perfil, según su token | `200` / `404` |
+
+#### Alta de un empleado
+
+```http
+POST /api/personal
+Authorization: Bearer <token del ADMIN>
+Content-Type: application/json
+```
+
+```json
+{
+  "correo": "laura.zamora@veterinaria.com",
+  "password": "Inicial123",
+  "rol": "VETERINARIO",
+  "nombre": "Laura",
+  "apellidos": "Zamora Ruiz",
+  "telefono": "5551112222",
+  "cedulaProfesional": "12345678",
+  "especialidadEspecies": "Perros, Gatos"
+}
+```
+
+Respuesta `201`. El mismo formato sale en la lista, el detalle, la edición, la reactivación y `mi-perfil`:
+
+```json
+{
+  "idPersonal": 1,
+  "idUsuario": 2,
+  "correo": "laura.zamora@veterinaria.com",
+  "rol": "VETERINARIO",
+  "activo": true,
+  "nombre": "Laura",
+  "apellidos": "Zamora Ruiz",
+  "telefono": "5551112222",
+  "cedulaProfesional": "12345678",
+  "especialidadEspecies": "Perros, Gatos"
+}
+```
+
+La respuesta **nunca** incluye la contraseña. Con esa contraseña inicial, el empleado ya puede iniciar sesión en `POST /api/auth/login`.
+
+#### Reglas
+
+| Regla | Si no se cumple |
+|---|---|
+| `rol` solo puede ser `VETERINARIO` o `CAJERO`: los clientes se registran solos y el ADMIN ya existe | `400`, `errors.rol` |
+| La contraseña tiene de 8 a 72 caracteres, con al menos una letra y un número (igual que el registro). Se guarda cifrada con BCrypt | `400`, `errors.password` |
+| El correo se guarda sin espacios y en minúsculas, y no puede estar registrado | `409` `El correo ya está registrado` |
+| Un **veterinario** debe tener cédula profesional, al darlo de alta y al editarlo: identifica legalmente al médico y saldrá en las recetas. Para un cajero es opcional | `400` `La cédula profesional es obligatoria para veterinarios` |
+| Nombre, apellidos y teléfono son obligatorios. La cédula y las especies son opcionales; si llegan vacías se guardan como `null` | `400` con el error de cada campo |
+| El alta es **todo o nada**: si falla el perfil, tampoco se guarda la cuenta | |
+| La edición no cambia el correo, el rol ni la contraseña | |
+| Desactivar o reactivar dos veces seguidas no da error | |
+
+Para el frontend: el `idPersonal` es el que usarán los turnos, los bloqueos y, en el Sprint 3, las citas (`id_veterinario`).
+
+### Horarios del personal
+
+Turnos de trabajo semanales de cada empleado (por ejemplo, "lunes de 08:00 a 14:00"). En el Sprint 3 la agenda los cruzará con el horario de la clínica y los bloqueos para calcular los espacios libres de cada veterinario.
+
+| Método y ruta | Quién | Qué hace | Respuesta |
+|---|---|---|---|
+| `POST /api/personal/{id}/horarios` | ADMIN | Agrega un turno | `201` |
+| `GET /api/personal/{id}/horarios` | ADMIN | Turnos de la semana, de domingo a sábado y por hora de inicio | `200` |
+| `PUT /api/personal/{id}/horarios/{idHorario}` | ADMIN | Edita un turno | `200` |
+| `DELETE /api/personal/{id}/horarios/{idHorario}` | ADMIN | Borra un turno | `204` |
+| `GET /api/personal/mi-perfil/horarios` | VETERINARIO, CAJERO | El empleado consulta **sus** turnos, según su token | `200` |
+
+#### Agregar un turno
+
+```http
+POST /api/personal/1/horarios
+Authorization: Bearer <token del ADMIN>
+Content-Type: application/json
+```
+
+```json
+{ "diaSemana": 1, "horaInicio": "08:00", "horaFin": "14:00" }
+```
+
+Respuesta `201` (mismo formato en la lista, la edición y `mi-perfil/horarios`):
+
+```json
+{
+  "idHorario": 5,
+  "idPersonal": 1,
+  "diaSemana": 1,
+  "nombreDia": "Lunes",
+  "horaInicio": "08:00",
+  "horaFin": "14:00"
+}
+```
+
+- `diaSemana`: `0` = domingo, `1` = lunes … `6` = sábado. `nombreDia` viene ya convertido para el frontend.
+- Las horas viajan como `"HH:mm"`. Si llegan segundos (`"08:00:45"`), se descartan.
+
+#### Reglas
+
+| Regla | Si no se cumple |
+|---|---|
+| `diaSemana` va de 0 a 6 | `400`, `errors.diaSemana` |
+| `horaFin` es posterior a `horaInicio`: un turno no cruza la medianoche | `400` `La hora de fin debe ser posterior a la hora de inicio (el turno no puede cruzar la medianoche)` |
+| El turno cae en un día en que la clínica abre ([horario de la clínica](#horario-de-la-clínica)) | `409` `La clínica no abre el Domingo: no se puede asignar un turno ese día` |
+| El turno cabe en el horario de la clínica de ese día. Un turno que coincide exactamente con la apertura y el cierre sí cabe | `409` `El turno queda fuera del horario de la clínica del Sábado (08:00 a 18:00)` |
+| Los turnos de una persona en un mismo día **no se enciman**: con 08:00-14:00 no se puede agregar 12:00-18:00 | `409` `El turno se encima con el turno del Lunes de 08:00 a 14:00` |
+| Turnos seguidos sí se permiten (08:00-13:00 y 13:00-17:00), igual que varios turnos el mismo día (08:00-13:00 y 16:00-20:00) | |
+| Al editar, el turno no se compara consigo mismo (se puede alargar o mover sin conflicto) | |
+| El turno debe pertenecer al empleado de la ruta: `/personal/1/horarios/9` con un turno de otra persona responde 404 | `404` |
+| El empleado debe existir | `404` |
+
+> Las reglas de horario de la clínica se aplican al **agregar y al editar** un turno, después de revisar el rango y antes de revisar el choque con otros turnos. El sentido contrario (cambiar el horario de la clínica) lo cubre [Horario de la clínica](#horario-de-la-clínica): no se guarda si algún turno quedaría fuera. Así ningún turno puede quedar fuera del horario de atención.
+
+### Bloqueos de agenda
+
+Periodos en que un empleado **no está disponible** aunque le toque turno: vacaciones, una cirugía programada o un día libre. En el Sprint 3 la agenda no ofrecerá citas en esos periodos.
+
+| Método y ruta | Quién | Qué hace | Respuesta |
+|---|---|---|---|
+| `POST /api/personal/{id}/bloqueos` | ADMIN | Registra un bloqueo | `201` |
+| `GET /api/personal/{id}/bloqueos` | ADMIN | Bloqueos vigentes y futuros, ordenados por fecha de inicio. Con `?incluirPasados=true` incluye también los que ya terminaron | `200` |
+| `PUT /api/personal/{id}/bloqueos/{idBloqueo}` | ADMIN | Edita un bloqueo que aún no termina | `200` |
+| `DELETE /api/personal/{id}/bloqueos/{idBloqueo}` | ADMIN | Cancela un bloqueo que aún no termina | `204` |
+| `GET /api/personal/mi-perfil/bloqueos` | VETERINARIO, CAJERO | El empleado consulta **sus** bloqueos (acepta `?incluirPasados=true`) | `200` |
+
+#### Registrar un bloqueo
+
+```http
+POST /api/personal/1/bloqueos
+Authorization: Bearer <token del ADMIN>
+Content-Type: application/json
+```
+
+```json
+{
+  "fechaInicio": "2026-12-22T00:00",
+  "fechaFin": "2026-12-27T00:00",
+  "motivo": "PERSONAL",
+  "notas": "Vacaciones de fin de año"
+}
+```
+
+Respuesta `201` (mismo formato en la lista, la edición y `mi-perfil/bloqueos`):
+
+```json
+{
+  "idBloqueo": 3,
+  "idPersonal": 1,
+  "fechaInicio": "2026-12-22T00:00",
+  "fechaFin": "2026-12-27T00:00",
+  "motivo": "PERSONAL",
+  "notas": "Vacaciones de fin de año"
+}
+```
+
+- `motivo`: `PERSONAL` (permiso o vacaciones), `CIRUGIA` (cirugía programada) o `DIA_LIBRE`.
+- Las fechas viajan como `"yyyy-MM-ddTHH:mm"`. Si llegan segundos, se descartan.
+
+#### Reglas
+
+| Regla | Si no se cumple |
+|---|---|
+| `motivo` es `PERSONAL`, `CIRUGIA` o `DIA_LIBRE` | `400`, `errors.motivo` |
+| `fechaFin` es posterior a `fechaInicio` | `400` `La fecha de fin debe ser posterior a la fecha de inicio` |
+| `fechaFin` es **futura**: no se registran bloqueos que ya terminaron. `fechaInicio` sí puede ser de hace un rato (una ausencia que empezó en la mañana) | `400` `El bloqueo ya terminó: la fecha de fin debe ser futura` |
+| Los bloqueos de una persona **no se enciman**. Bloqueos seguidos sí se permiten (uno termina el día 27 a las 00:00 y otro empieza a esa hora) | `409` `El bloqueo se encima con otro bloqueo (PERSONAL) del 2026-12-22 00:00 al 2026-12-27 00:00` |
+| Un bloqueo que **ya terminó** queda como historial: no se edita ni se borra | `400` `Un bloqueo que ya terminó no se puede editar ni borrar` |
+| Al editar, el bloqueo no se compara consigo mismo | |
+| `notas` es opcional, de máximo 255 caracteres | `400`, `errors.notas` |
+| El bloqueo debe pertenecer al empleado de la ruta, y el empleado debe existir | `404` |
+
+> **Pendiente para el Sprint 3 (agenda):** cuando existan las citas, decidir qué pasa si se bloquea un periodo en el que el veterinario ya tiene citas agendadas (avisar o impedirlo).
+
+## Configuración de la clínica (`agenda`)
+
+Horario de atención de la clínica y espacios físicos (tipos de consultorio y consultorios). Las clases están en el paquete `agenda` porque el motor de citas del Sprint 3 las usará: solo ofrecerá citas en días laborables, dentro del horario y en un consultorio libre del tipo que pide el servicio.
+
+> **Estado:** módulo completo: entidades y repositorios, horario de la clínica, tipos de consultorio y consultorios.
+
+### Entidades
+
+| Entidad | Tabla | Qué guarda |
+|---|---|---|
+| `HorarioClinica` | `HORARIOS_CLINICA` | Un registro por día de la semana: hora de apertura, hora de cierre y si es laborable |
+| `TipoConsultorio` | `TIPOS_CONSULTORIO` | Clase de espacio (Consulta, Cirugía, Estética): nombre, descripción y si está activo |
+| `Consultorio` | `CONSULTORIOS` | Espacio físico (Consultorio 1, Quirófano…): su tipo, nombre y si está activo |
+
+- **Días de la semana:** `0` = domingo … `6` = sábado, igual que los turnos del personal.
+- **Datos iniciales** (los carga `veterinaria_db.sql`): lunes a viernes de 08:00 a 20:00, sábado de 08:00 a 18:00 y domingo de 09:00 a 14:00; los tipos Consulta, Cirugía y Estética; y los consultorios Consultorio 1, Consultorio 2, Quirófano y Sala de Estética.
+- **Reglas que ya cuida la base:** cada día aparece una sola vez, el cierre es posterior a la apertura (también en días no laborables), el nombre de un tipo no se repite y todo consultorio tiene tipo.
+- **Relación con el módulo de servicios:** cada servicio guarda el `idTipoConsultorio` que necesita y solo acepta tipos **activos**. Un tipo que usan servicios activos no se puede desactivar.
+- **Desactivar en lugar de borrar:** los consultorios y tipos no se borran, porque las citas pasadas los siguen referenciando. Se desactivan para que no se usen en citas nuevas.
+
+### Repositorios
+
+| Repositorio | Búsquedas |
+|---|---|
+| `HorarioClinicaRepository` | Horario de un día (`findByDiaSemana`) y la semana completa de domingo a sábado |
+| `TipoConsultorioRepository` | Todos o solo los activos (por nombre) y búsqueda por nombre sin importar mayúsculas |
+| `ConsultorioRepository` | Todos o solo los activos, los de un tipo (todos o activos), búsqueda por nombre sin importar mayúsculas y cuántos consultorios activos tiene un tipo |
+
+### Horario de la clínica
+
+| Método y ruta | Quién | Qué hace | Respuesta |
+|---|---|---|---|
+| `GET /api/config/horarios-clinica` | Cualquier usuario con sesión | La semana completa, de domingo a sábado. El cliente también lo necesita para saber cuándo abre la clínica | `200` |
+| `PUT /api/config/horarios-clinica` | ADMIN | Reemplaza el horario de **los 7 días** en una sola petición | `200` |
+
+#### Modificar el horario
+
+```http
+PUT /api/config/horarios-clinica
+Authorization: Bearer <token del ADMIN>
+Content-Type: application/json
+```
+
+```json
+[
+  { "diaSemana": 0, "horaApertura": "09:00", "horaCierre": "14:00", "laborable": true },
+  { "diaSemana": 1, "horaApertura": "08:00", "horaCierre": "20:00", "laborable": true },
+  { "diaSemana": 2, "horaApertura": "08:00", "horaCierre": "20:00", "laborable": true },
+  { "diaSemana": 3, "horaApertura": "08:00", "horaCierre": "20:00", "laborable": true },
+  { "diaSemana": 4, "horaApertura": "08:00", "horaCierre": "20:00", "laborable": true },
+  { "diaSemana": 5, "horaApertura": "08:00", "horaCierre": "20:00", "laborable": true },
+  { "diaSemana": 6, "horaApertura": "08:00", "horaCierre": "18:00", "laborable": true }
+]
+```
+
+La respuesta `200` (y el `GET`) devuelve la misma lista, y cada día trae además `nombreDia` ("Domingo", "Lunes"…) para que el frontend no tenga que convertir el número:
+
+```json
+{ "diaSemana": 6, "nombreDia": "Sábado", "horaApertura": "08:00", "horaCierre": "18:00", "laborable": true }
+```
+
+- `diaSemana`: `0` = domingo … `6` = sábado, igual que los turnos del personal.
+- Las horas viajan como `"HH:mm"`. Si llegan segundos, se descartan.
+- **Para el frontend:** se puede reenviar tal cual lo que devolvió el `GET` (el campo `nombreDia` se ignora). Para cerrar un día basta con poner `"laborable": false`, pero **hay que seguir enviando sus horas** (por ejemplo, las que ya tenía), porque la base exige un cierre posterior a la apertura aunque el día esté cerrado.
+
+#### Reglas
+
+| Regla | Si no se cumple |
+|---|---|
+| Deben venir **los 7 días**, cada uno una sola vez | `400` `Debes enviar el horario de los 7 días de la semana (0 = domingo … 6 = sábado), cada uno una sola vez` |
+| `diaSemana` va de 0 a 6; `horaApertura`, `horaCierre` y `laborable` son obligatorios | `400` `Elemento 4 de la lista: El día de la semana debe estar entre 0 (domingo) y 6 (sábado)` (indica qué elemento falla) |
+| `horaCierre` es posterior a `horaApertura`, **también en un día no laborable** | `400` `El día Lunes: la hora de cierre debe ser posterior a la hora de apertura` |
+| La lista no es un arreglo JSON, o una hora no existe (`"25:00"`) | `400` |
+| **Ningún turno del personal puede quedar fuera del nuevo horario** | `409`, **sin guardar nada** |
+
+**Cuándo un turno queda fuera:** el día pasa a no laborable y alguien tiene turno ese día, o el turno empieza antes de la nueva apertura, o termina después del nuevo cierre. Un turno que coincide exactamente con la apertura y el cierre sí cabe. Se revisan los turnos de **todo** el personal, también de cuentas desactivadas, para que al reactivar a alguien su turno no quede fuera.
+
+Ejemplo: el sábado pasa a cerrar a las 14:00 y Laura tiene turno de 10:00 a 18:00. Respuesta `409`:
+
+```json
+{
+  "status": 409,
+  "error": "Conflict",
+  "message": "No se guardó el horario: 1 turno quedaría fuera del horario de la clínica: Laura Zamora, Sábado 10:00-18:00. Ajusta o borra esos turnos y vuelve a intentarlo."
+}
+```
+
+- La operación es **todo o nada**: si hay conflicto, no cambia ni un día (aunque otros días del mismo `PUT` fueran válidos).
+- El mensaje lista los primeros 10 turnos afectados y, si hay más, dice cuántos faltan (`; y 2 más`).
+- Para resolverlo, el ADMIN ajusta o borra primero esos turnos (`PUT` o `DELETE /api/personal/{id}/horarios/{idHorario}`) y vuelve a guardar el horario.
+- Guardar el mismo horario dos veces seguidas no da error.
+
+> **Pendiente (Sprint 3):** qué hacer con las citas ya agendadas en horas que dejen de ser laborables.
+
+### Tipos de consultorio
+
+Las clases de espacio físico (Consulta, Cirugía, Estética…). Cada servicio indica qué tipo necesita, y la agenda busca un consultorio libre de ese tipo.
+
+| Método y ruta | Quién | Qué hace | Respuesta |
+|---|---|---|---|
+| `GET /api/consultorios/tipos` | Cualquier usuario con sesión | Lista ordenada por nombre. Filtro opcional `?activo=true` o `false` | `200` |
+| `POST /api/consultorios/tipos` | ADMIN | Crea un tipo | `201` |
+| `PUT /api/consultorios/tipos/{id}` | ADMIN | Edita nombre y descripción | `200` |
+| `PATCH /api/consultorios/tipos/{id}/desactivar` | ADMIN | Desactiva el tipo (no se puede si tiene consultorios activos o lo usan servicios activos) | `204` |
+| `PATCH /api/consultorios/tipos/{id}/reactivar` | ADMIN | Lo reactiva | `200` |
+
+```json
+POST /api/consultorios/tipos
+{ "nombre": "Rayos X", "descripcion": "Diagnóstico por imagen" }
+```
+
+```json
+{
+  "idTipoConsultorio": 4,
+  "nombre": "Rayos X",
+  "descripcion": "Diagnóstico por imagen",
+  "activo": true,
+  "consultoriosActivos": 0
+}
+```
+
+`consultoriosActivos` es el número de consultorios activos del tipo, para que el frontend sepa si se puede desactivar.
+
+### Consultorios
+
+Los espacios físicos donde se atienden las citas (Consultorio 1, Quirófano…).
+
+| Método y ruta | Quién | Qué hace | Respuesta |
+|---|---|---|---|
+| `GET /api/consultorios` | Cualquier usuario con sesión | Lista ordenada por nombre. Filtros opcionales: `?idTipo=` y `?activo=true` o `false` | `200` |
+| `GET /api/consultorios/{id}` | Cualquier usuario con sesión | Detalle | `200` / `404` |
+| `POST /api/consultorios` | ADMIN | Crea un consultorio | `201` |
+| `PUT /api/consultorios/{id}` | ADMIN | Edita nombre y tipo | `200` |
+| `PATCH /api/consultorios/{id}/desactivar` | ADMIN | Deja de ofrecerse para citas nuevas | `204` |
+| `PATCH /api/consultorios/{id}/reactivar` | ADMIN | Lo vuelve a ofrecer | `200` |
+
+```json
+POST /api/consultorios
+{ "nombre": "Consultorio 3", "idTipoConsultorio": 1 }
+```
+
+```json
+{
+  "idConsultorio": 5,
+  "nombre": "Consultorio 3",
+  "activo": true,
+  "idTipoConsultorio": 1,
+  "nombreTipo": "Consulta"
+}
+```
+
+#### Reglas
+
+| Regla | Si no se cumple |
+|---|---|
+| El nombre es obligatorio: máximo 80 caracteres en un tipo y 60 en un consultorio | `400`, `errors.nombre` |
+| El nombre no se repite, sin importar mayúsculas ni espacios en los extremos (cada cosa por separado: tipos con tipos y consultorios con consultorios) | `409` `Ya existe un consultorio con el nombre 'Consultorio 3'` |
+| El tipo de un consultorio es obligatorio y debe existir | `400` (falta) / `404` `Tipo de consultorio no encontrado con id 99` |
+| Un consultorio nuevo, o que cambia de tipo, debe asignarse a un tipo **activo**. Al editar solo el nombre, conserva su tipo aunque esté desactivado | `400` `El tipo de consultorio 'Laboratorio' está desactivado` |
+| **No se puede desactivar un tipo con consultorios activos**: primero se desactivan sus consultorios | `409` `No se puede desactivar el tipo 'Rayos X': tiene 1 consultorio(s) activo(s). Desactiva primero sus consultorios` |
+| **No se puede desactivar un tipo que usan servicios activos**: primero se desactivan esos servicios o se les cambia el tipo. Los servicios inactivos no cuentan. Si hay consultorios y servicios activos, se avisa primero de los consultorios | `409` `No se puede desactivar el tipo 'Cirugía': lo usan 2 servicio(s) activo(s). Desactiva o cambia primero esos servicios` |
+| **No se puede reactivar un consultorio cuyo tipo está desactivado**: primero se reactiva el tipo | `409` `No se puede reactivar el consultorio 'Sala RX': su tipo 'Rayos X' está desactivado. Reactiva primero el tipo` |
+| Desactivar o reactivar dos veces seguidas no da error | |
+| **No hay `DELETE`:** las citas pasadas referencian los consultorios, así que solo se desactivan | |
+
+- Con estas reglas **nunca hay un consultorio activo de un tipo desactivado**.
+- **Relación con el módulo de servicios:** al crear o editar un servicio, solo se acepta un tipo de consultorio **activo**. Y un tipo que usan servicios activos **no se puede desactivar**, así que nunca hay un servicio activo apuntando a un tipo desactivado. Si se desactiva un servicio, o se le cambia el tipo, el tipo queda libre.
+- Sí se puede desactivar el último consultorio activo de un tipo que usan servicios (por ejemplo, por una remodelación). La agenda del Sprint 3 es la que avisará que no hay consultorio disponible para esos servicios.
+
+> **Pendiente (Sprint 3):** qué hacer con las citas futuras de un consultorio que se desactiva.
+
+## Módulo de servicios (`servicios`)
+
+El catálogo de lo que ofrece la clínica (consulta, vacuna, baño…), agrupado en categorías, con su precio base y, opcionalmente, **tarifas distintas según la especie y el peso** de la mascota. La agenda del Sprint 3 usará la duración y el tipo de consultorio de cada servicio, y la cotización calcula el precio de una cita.
+
+### Entidades
+
+| Entidad | Tabla | Qué guarda |
+|---|---|---|
+| `CategoriaServicio` | `CATEGORIAS_SERVICIO` | Agrupa servicios (Consulta General, Vacunación, Estética, Urgencia, Cirugía): nombre único, descripción y si está activa |
+| `Servicio` | `SERVICIOS` | Nombre, descripción, duración en minutos, precio base, categoría, tipo de consultorio que requiere (opcional) y si está activo |
+| `TarifaServicio` | `TARIFAS_SERVICIO` | Precio de un servicio para una especie y un rango de peso |
+
+### Categorías: `/api/categorias-servicio`
+
+| Método y ruta | Quién | Qué hace | Respuesta |
+|---|---|---|---|
+| `GET /api/categorias-servicio` | Cualquier usuario con sesión | Lista las activas. Con `?incluirInactivas=true`, todas | `200` |
+| `GET /api/categorias-servicio/{id}` | Cualquier usuario con sesión | Detalle | `200` / `404` |
+| `POST /api/categorias-servicio` | ADMIN | Crea una categoría | `201` |
+| `PUT /api/categorias-servicio/{id}` | ADMIN | Edita nombre y descripción | `200` |
+| `DELETE /api/categorias-servicio/{id}` | ADMIN | Desactiva la categoría (baja lógica) | `204` |
+| `PATCH /api/categorias-servicio/{id}/reactivar` | ADMIN | La reactiva | `200` |
+
+### Servicios: `/api/servicios`
+
+| Método y ruta | Quién | Qué hace | Respuesta |
+|---|---|---|---|
+| `GET /api/servicios` | Cualquier usuario con sesión | Lista los activos. Filtros opcionales: `?idCategoria=`, `?nombre=` (parte del nombre) e `?incluirInactivos=true` | `200` |
+| `GET /api/servicios/{id}` | Cualquier usuario con sesión | Detalle, con sus tarifas | `200` / `404` |
+| `POST /api/servicios` | ADMIN | Crea un servicio | `201` |
+| `PUT /api/servicios/{id}` | ADMIN | Edita un servicio | `200` |
+| `DELETE /api/servicios/{id}` | ADMIN | Desactiva el servicio (baja lógica) | `204` |
+| `PATCH /api/servicios/{id}/reactivar` | ADMIN | Lo reactiva | `200` |
+
+```json
+POST /api/servicios
+{
+  "idCategoria": 2,
+  "nombre": "Vacuna antirrábica",
+  "descripcion": "Dosis anual",
+  "duracionMinutos": 15,
+  "precioBase": 300.50,
+  "idTipoConsultorio": 1
+}
+```
+
+`idTipoConsultorio` es opcional: es el tipo de consultorio que necesita el servicio (ver [Tipos de consultorio](#tipos-de-consultorio)).
+
+### Tarifas por especie y peso
+
+| Método y ruta | Quién | Qué hace | Respuesta |
+|---|---|---|---|
+| `POST /api/servicios/{id}/tarifas` | ADMIN | Agrega una tarifa | `201` |
+| `GET /api/servicios/{id}/tarifas` | Cualquier usuario con sesión | Lista las tarifas, por especie y peso. Filtro opcional `?especie=` | `200` |
+| `PUT /api/servicios/{id}/tarifas/{idTarifa}` | ADMIN | Edita una tarifa | `200` |
+| `DELETE /api/servicios/{id}/tarifas/{idTarifa}` | ADMIN | Borra una tarifa | `204` |
+
+```json
+POST /api/servicios/5/tarifas
+{ "especie": "Perro", "pesoMinKg": 0, "pesoMaxKg": 10, "precioCalculado": 210.00 }
+```
+
+La especie se guarda en mayúsculas y sin espacios (`" perro "` → `PERRO`).
+
+#### Cómo se cuentan los rangos de peso
+
+Cada rango **incluye su peso mínimo pero no el máximo**: `[mín, máx)`. El peso máximo de un rango es el inicio del siguiente. Así, los rangos se escriben tal como se piensan, sin truco:
+
+| Rango | Incluye |
+|---|---|
+| `0` a `10` | desde 0 kg hasta justo antes de 10 kg |
+| `10` a `25` | desde 10 kg (inclusive) hasta justo antes de 25 kg |
+
+- **0-10 y 10-25 no se traslapan**: un perro de exactamente 10 kg cuenta en el segundo rango.
+- **0-10 y 5-15 sí se traslapan** (`409`), igual que dos rangos que se cubren total o parcialmente.
+- Cada especie tiene sus propios rangos: un gato de 0 a 10 kg no choca con un perro de 0 a 10 kg. Tampoco chocan los rangos de servicios distintos.
+- **El peso máximo de un rango nunca cuenta dentro de él.** Si el último rango es 10-25, un perro de exactamente 25 kg no entra y se cobra el precio base. Para cubrir los pesos altos hay que agregar otro rango (por ejemplo `25` a `100`) o hacer más grande el último.
+- Los pesos van de 0 a 999.99 kg, con máximo 2 decimales.
+
+### Cotización: `GET /api/servicios/{id}/calcular-precio`
+
+Cualquier usuario con sesión. Recibe la especie y el peso (`?especie=Perro&pesoKg=12`):
+
+1. Busca una tarifa de esa especie (sin importar mayúsculas) cuyo rango incluya el peso.
+2. Si la hay, ese es el precio.
+3. Si no hay ninguna, **se cobra el precio base** del servicio.
+
+```json
+{
+  "idServicio": 5,
+  "nombreServicio": "Vacuna antirrábica",
+  "especie": "PERRO",
+  "pesoKg": 12,
+  "precioBase": 300.50,
+  "precioFinal": 350.00,
+  "tarifaAplicada": true,
+  "idTarifaAplicada": 8,
+  "rangoAplicado": "10.00 kg - 25.00 kg"
+}
+```
+
+`tarifaAplicada` indica si se usó una tarifa o el precio base (`false`, y entonces `idTarifaAplicada` y `rangoAplicado` vienen vacíos).
+
+Ejemplo con precio base de $300.50 y las tarifas de Perro `0-10` = $210 y `10-25` = $350:
+
+| Cotización | Precio | Por qué |
+|---|---|---|
+| Perro 5 kg | $210 | Está en 0-10 |
+| Perro 10 kg | $350 | El 10 ya es del rango 10-25 |
+| Perro 24.99 kg | $350 | Está en 10-25 |
+| Perro 25 kg | $300.50 | El 25 no está en ningún rango: precio base |
+| Perro 40 kg | $300.50 | Ningún rango lo cubre: precio base |
+| Hámster 1 kg | $300.50 | No hay tarifas de esa especie: precio base |
+
+> El precio base funciona como el precio "para todo lo demás". Elige uno que tenga sentido como valor por defecto y define un último rango alto para las especies que varían por peso.
+
+### Reglas
+
+| Regla | Si no se cumple |
+|---|---|
+| Los nombres de categoría (máximo 80 caracteres) no se repiten, sin importar mayúsculas ni espacios | `409` |
+| Un servicio no repite nombre dentro de su categoría (en otra categoría sí puede) | `409` |
+| La categoría de un servicio debe existir y estar activa | `404` (no existe) / `400` (inactiva) |
+| Duración de 1 a 1440 minutos; precio base de 0 con máximo 8 enteros y 2 decimales | `400`, `errors.<campo>` |
+| El tipo de consultorio de un servicio debe existir y estar **activo** | `404` `No se encontró un tipo de consultorio activo con ID: 7` |
+| **No se puede desactivar una categoría con servicios activos**: primero se desactivan sus servicios | `409` `No se puede desactivar la categoría 'Estética': tiene 2 servicio(s) activo(s). Desactiva primero sus servicios` |
+| No se puede reactivar un servicio cuya categoría está inactiva | `400` |
+| Tarifa: peso mínimo desde 0, peso máximo mayor al mínimo, precio desde 0, especie obligatoria | `400` |
+| Tarifa: el rango no se traslapa con otro de la misma especie en el mismo servicio | `409` `El rango de peso (5 kg - 15 kg) para la especie 'PERRO' se traslapa con una tarifa existente en este servicio` |
+| Al editar una tarifa, no se compara consigo misma | |
+| Cotizar: el peso es mayor a 0 y el servicio está activo | `400` |
+| Desactivar un servicio o una categoría dos veces seguidas no da error | |
+| **No se borran servicios ni categorías:** se desactivan, para conservar el historial | |
+
+- **Con estas reglas nunca hay un servicio activo dentro de una categoría desactivada.**
+- Los servicios inactivos no aparecen en la lista salvo con `incluirInactivos=true`.
