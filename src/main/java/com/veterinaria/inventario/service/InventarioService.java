@@ -210,7 +210,10 @@ public class InventarioService {
         validarExistenciaProducto(idProducto);
         validarRangoFechas(desde, hasta);
 
-        return movimientoRepository.buscarKardex(idProducto, tipoMovimiento, desde, hasta).stream()
+        LocalDateTime desdeEfectivo = resolverFechaDesde(desde);
+        LocalDateTime hastaEfectivo = resolverFechaHasta(hasta);
+
+        return movimientoRepository.buscarKardexEnRango(idProducto, tipoMovimiento, desdeEfectivo, hastaEfectivo).stream()
                 .map(this::mapearAMovimientoResponseDTO)
                 .toList();
     }
@@ -228,7 +231,10 @@ public class InventarioService {
         }
         validarRangoFechas(desde, hasta);
 
-        return movimientoRepository.buscarKardex(idProducto, tipoMovimiento, desde, hasta).stream()
+        LocalDateTime desdeEfectivo = resolverFechaDesde(desde);
+        LocalDateTime hastaEfectivo = resolverFechaHasta(hasta);
+
+        return movimientoRepository.buscarKardexEnRango(idProducto, tipoMovimiento, desdeEfectivo, hastaEfectivo).stream()
                 .map(this::mapearAMovimientoResponseDTO)
                 .toList();
     }
@@ -347,6 +353,16 @@ public class InventarioService {
         if (desde != null && hasta != null && desde.isAfter(hasta)) {
             throw new BusinessException("La fecha inicial no puede ser posterior a la fecha final");
         }
+    }
+
+    // Reemplaza la fecha inicial nula por un limite inferior fijo para evitar parametros timestamp sin tipo en PostgreSQL
+    private LocalDateTime resolverFechaDesde(LocalDateTime desde) {
+        return desde != null ? desde : MovimientoInventarioRepository.FECHA_MINIMA_KARDEX;
+    }
+
+    // Reemplaza la fecha final nula por un limite superior fijo para evitar parametros timestamp sin tipo en PostgreSQL
+    private LocalDateTime resolverFechaHasta(LocalDateTime hasta) {
+        return hasta != null ? hasta : MovimientoInventarioRepository.FECHA_MAXIMA_KARDEX;
     }
 
     // Elimina espacios extremos y convierte el SKU a mayusculas para almacenamiento uniforme
