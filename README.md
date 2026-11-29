@@ -229,6 +229,7 @@ Si todo sale bien, al final aparece:
 | `servicios.controller.TarifaServicioControllerTest` | 17 | Tarifas y cotización: alta con especie normalizada, rangos contiguos, traslapes (409), validaciones, lista y filtro por especie, edición, borrado, cotización en los bordes de los rangos, precio base cuando ningún rango aplica y permisos por rol |
 | `agenda.controller.ConsultorioControllerTest` | 15 | Consultorios: lista inicial y filtros por tipo y estado, detalle con nombre del tipo y 404, alta con nombre normalizado, nombre repetido (409), tipo inexistente (404) o desactivado (400), validaciones, edición (cambio de tipo, conservar el propio nombre, tipo desactivado), desactivar y reactivar, reactivar con el tipo desactivado (409) y permisos por rol |
 | `agenda.controller.TipoConsultorioControllerTest` | 16 | Tipos de consultorio: lista con conteo de consultorios activos y filtro por estado, alta, nombre repetido (409), validaciones, edición, desactivar un tipo (409 si tiene consultorios o servicios activos, y los inactivos no cuentan), reactivar, el tipo desactivado deja de pasar la consulta del módulo de servicios y permisos por rol |
+| `agenda.controller.DisponibilidadControllerTest` | 22 | Motor de disponibilidad: horarios cada duración del servicio, turno recortado al horario de la clínica, varios turnos, citas activas del veterinario, citas canceladas y no-show que liberan el horario, huecos que arrancan donde termina una cita más larga, bloqueos, consultorios del tipo (uno libre basta, todos ocupados, desactivados, servicio sin tipo), clínica cerrada, sin turno, servicio más largo que el hueco, horas que ya pasaron, fecha pasada (400), veterinario o servicio inexistente (404), persona que no es veterinario, veterinario de baja, servicio inactivo, parámetros inválidos y acceso por rol (401 sin sesión) |
 | `agenda.controller.HorarioClinicaControllerTest` | 19 | Horario de la clínica: consulta por cualquier rol con sesión, 401 sin sesión, guardado sin segundos, reenvío tal cual del `GET`, semana incompleta o con día repetido, día fuera de rango, campos faltantes, cierre antes de la apertura, hora inválida, turnos que quedarían fuera (409, no se guarda nada, lista de varios, más de diez) y permisos por rol |
 | `agenda.repository.ConfigClinicaRepositoryTest` | 12 | Horario de la clínica, tipos de consultorio y consultorios contra la base: datos iniciales, búsquedas sin importar mayúsculas, filtros por tipo y activos, conteo de consultorios activos y reglas de la base (día repetido, cierre antes de la apertura, nombre de tipo repetido, consultorio sin tipo) |
 | `personal.controller.BloqueoDisponibilidadControllerTest` | 18 | Bloqueos: alta con fechas sin segundos, ausencia que ya empezó, lista sin terminados salvo `incluirPasados`, motivo inválido, fin antes del inicio, bloqueo ya terminado, bloqueos encimados (409), seguidos permitidos, edición, borrado, historial intocable, bloqueo de otra persona (404) y permisos por rol |
@@ -892,6 +893,47 @@ $idConsulta = ((Invoke-Api GET "/consultorios/tipos" -Token $token).Respuesta | 
 | 92. Reactivar | `200`, `200` |
 | 93. Cambiarle el tipo al servicio | `200` y `204` |
 
+##### Disponibilidad de la agenda (casos 94 a 98)
+
+Usan el lunes `2031-06-09` (la clínica abre de 08:00 a 20:00 y el servicio dura 30 minutos):
+
+```powershell
+# 94. Crear una veterinaria, su turno del lunes de 09:00 a 11:00 y un servicio de 30 min en el tipo "Consulta" → 201, 201 y 201
+$idConsulta = ((Invoke-Api GET "/consultorios/tipos" -Token $token).Respuesta | Where-Object nombre -eq "Consulta").idTipoConsultorio
+$altaA = Invoke-Api POST "/personal" @{ correo = "vera.agenda@veterinaria.com"; password = "Inicial123"; rol = "VETERINARIO"; nombre = "Vera"; apellidos = "Agenda"; telefono = "5557778888"; cedulaProfesional = "11223344" } $token
+$altaA.Codigo
+$idVetA = $altaA.Respuesta.idPersonal
+(Invoke-Api POST "/personal/$idVetA/horarios" @{ diaSemana = 1; horaInicio = "09:00"; horaFin = "11:00" } $token).Codigo
+$srvA = Invoke-Api POST "/servicios" @{ idCategoria = 1; nombre = "Consulta Agenda Manual"; duracionMinutos = 30; precioBase = 400; idTipoConsultorio = $idConsulta } $token
+$srvA.Codigo
+$idSrvA = $srvA.Respuesta.idServicio
+
+# 95. Horarios libres del lunes → 200 con 09:00, 09:30, 10:00 y 10:30
+(Invoke-Api GET "/agenda/disponibilidad?veterinarioId=$idVetA&servicioId=$idSrvA&fecha=2031-06-09" -Token $token).Respuesta.slots | Select-Object horaInicio, horaFin
+
+# 96. Con un bloqueo de 10:00 a 10:30 desaparece el horario de las 10:00 → 201 y luego 09:00, 09:30 y 10:30
+(Invoke-Api POST "/personal/$idVetA/bloqueos" @{ fechaInicio = "2031-06-09T10:00"; fechaFin = "2031-06-09T10:30"; motivo = "CIRUGIA" } $token).Codigo
+(Invoke-Api GET "/agenda/disponibilidad?veterinarioId=$idVetA&servicioId=$idSrvA&fecha=2031-06-09" -Token $token).Respuesta.slots.horaInicio
+
+# 97. El martes no tiene turno → 200 con la lista vacía y el motivo
+$martes = (Invoke-Api GET "/agenda/disponibilidad?veterinarioId=$idVetA&servicioId=$idSrvA&fecha=2031-06-10" -Token $token).Respuesta
+$martes.slots.Count
+$martes.motivoSinHorarios
+
+# 98. Fecha pasada → 400, veterinario inexistente → 404, sin token → 401
+(Invoke-Api GET "/agenda/disponibilidad?veterinarioId=$idVetA&servicioId=$idSrvA&fecha=2020-01-01" -Token $token).Codigo
+(Invoke-Api GET "/agenda/disponibilidad?veterinarioId=999999&servicioId=$idSrvA&fecha=2031-06-09" -Token $token).Codigo
+(Invoke-Api GET "/agenda/disponibilidad?veterinarioId=$idVetA&servicioId=$idSrvA&fecha=2031-06-09").Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 94. Veterinaria, turno y servicio | `201`, `201`, `201` |
+| 95. Horarios del lunes | `09:00`-`09:30`, `09:30`-`10:00`, `10:00`-`10:30`, `10:30`-`11:00` |
+| 96. Con el bloqueo | `201`; horarios `09:00`, `09:30`, `10:30` |
+| 97. Martes sin turno | `0` horarios y `El veterinario no tiene turno ese día` |
+| 98. Fecha pasada, veterinario inexistente, sin token | `400`, `404`, `401` |
+
 #### Borrar las cuentas de prueba
 
 Las pruebas manuales **sí guardan datos**. Para borrar una cuenta de prueba (primero su perfil de cliente, después el usuario):
@@ -928,6 +970,12 @@ Para el personal de prueba basta con borrar sus usuarios: su perfil, turnos y bl
 
 ```bash
 psql -U postgres -h localhost -p 5433 -d veterinaria_db -c "DELETE FROM usuarios WHERE correo IN ('laura.prueba@veterinaria.com', 'pedro.prueba@veterinaria.com', 'mario.horarios@veterinaria.com', 'sofia.bloqueos@veterinaria.com', 'caja.me@veterinaria.com', 'marta.clinica@veterinaria.com', 'nora.turnos@veterinaria.com', 'ines.consultorios@veterinaria.com', 'rosa.servicios@veterinaria.com');"
+```
+
+Para los datos de los casos 94 a 98 (la veterinaria con su turno y bloqueo, y el servicio de prueba):
+
+```bash
+psql -U postgres -h localhost -p 5433 -d veterinaria_db -c "DELETE FROM usuarios WHERE correo = 'vera.agenda@veterinaria.com'; DELETE FROM servicios WHERE nombre LIKE '%Manual';"
 ```
 
 ## Documentación de la API (Swagger UI)
@@ -1862,3 +1910,60 @@ Ejemplo con precio base de $300.50 y las tarifas de Perro `0-10` = $210 y `10-25
 
 - **Con estas reglas nunca hay un servicio activo dentro de una categoría desactivada.**
 - Los servicios inactivos no aparecen en la lista salvo con `incluirInactivos=true`.
+
+## Agenda: disponibilidad de horarios (`agenda`)
+
+Calcula en qué horarios puede agendarse una cita. La creación de citas (`POST /api/citas`) y `mis-citas` se documentan cuando se terminen; la máquina de estados y la recepción son del módulo `/api/recepcion`.
+
+### Horarios libres: `GET /api/agenda/disponibilidad`
+
+Cualquier usuario con sesión lo consulta (el cliente lo usa al elegir fecha y hora).
+
+| Parámetro | Descripción |
+|---|---|
+| `veterinarioId` | ID de la persona del personal (debe ser VETERINARIO con cuenta activa) |
+| `servicioId` | ID del servicio (debe estar activo); su duración define el largo de cada horario |
+| `fecha` | `AAAA-MM-DD`; no puede ser anterior a hoy |
+
+```json
+{
+  "veterinarioId": 2,
+  "nombreVeterinario": "Vera Agenda",
+  "servicioId": 14,
+  "nombreServicio": "Consulta Agenda Manual",
+  "fecha": "2031-06-09",
+  "duracionMinutos": 30,
+  "slots": [
+    { "horaInicio": "09:00", "horaFin": "09:30" },
+    { "horaInicio": "09:30", "horaFin": "10:00" }
+  ],
+  "motivoSinHorarios": null
+}
+```
+
+Si no hay horarios, `slots` viene vacío y `motivoSinHorarios` dice por qué (por ejemplo `La clínica no abre ese día` o `El veterinario no tiene turno ese día`).
+
+### Cómo se calculan los horarios
+
+1. La clínica debe abrir ese día de la semana (`HORARIOS_CLINICA`, día laborable).
+2. Se toman los turnos del veterinario ese día y se **recortan al horario de la clínica**.
+3. Se restan sus **bloqueos** (vacaciones, cirugías, días libres).
+4. Se restan sus **citas activas**. Las citas `CANCELADA` y `NO_SHOW` **liberan** el horario.
+5. Cada hueco libre se parte en horarios de la duración del servicio, **empezando donde empieza el hueco**. Si una cita de 45 minutos termina a las 09:45, el siguiente horario empieza a las 09:45.
+6. Se descartan los horarios que ya pasaron (si la fecha es hoy).
+7. Si el servicio pide un tipo de consultorio, solo se ofrece un horario si hay **al menos un consultorio activo de ese tipo libre** a esa hora. Si el servicio no tiene tipo, no se revisan consultorios.
+
+### Reglas
+
+| Regla | Si no se cumple |
+|---|---|
+| La fecha no puede ser anterior a hoy | `400` `No se puede consultar disponibilidad de una fecha pasada` |
+| El veterinario debe existir | `404` |
+| La persona debe tener rol VETERINARIO | `400` `La persona indicada no es veterinario` |
+| El veterinario debe tener la cuenta activa | `400` `El veterinario está dado de baja` |
+| El servicio debe existir y estar activo | `404` / `400` `El servicio no está activo` |
+| Faltan parámetros o la fecha no es `AAAA-MM-DD` | `400` |
+| Sin sesión | `401` |
+
+- Un día sin horarios **no es un error**: responde `200` con la lista vacía y el motivo.
+- Las consultas usan los estados `CANCELADA` y `NO_SHOW` de `EstadoCita` para liberar horarios; si algún día se agrega otro estado que libere el horario, hay que sumarlo a `ESTADOS_QUE_LIBERAN` en `DisponibilidadService`.

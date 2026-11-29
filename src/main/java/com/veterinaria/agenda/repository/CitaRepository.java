@@ -103,4 +103,23 @@ public interface CitaRepository extends JpaRepository<Cita, Integer> {
             EstadoCita estado,
             Integer idCita
     );
+
+    // Citas del veterinario que ocupan su agenda y se encilman con [inicioRango, finRango).
+    // Se excluyen los estados que liberan el horario (CANCELADA y NO_SHOW). Lo usa el motor de disponibilidad.
+    List<Cita> findByVeterinarioIdPersonalAndEstadoNotInAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
+            Integer idVeterinario,
+            Collection<EstadoCita> estadosExcluidos,
+            LocalDateTime finRango,
+            LocalDateTime inicioRango
+    );
+
+    // Citas que ocupan algun consultorio de un tipo y se encilman con [inicioRango, finRango).
+    // Las citas sin consultorio asignado no entran (no ocupan ninguno). Lo usa el motor de disponibilidad.
+    @EntityGraph(attributePaths = {"consultorio"})
+    List<Cita> findByConsultorioTipoConsultorioIdTipoConsultorioAndEstadoNotInAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
+            Integer idTipoConsultorio,
+            Collection<EstadoCita> estadosExcluidos,
+            LocalDateTime finRango,
+            LocalDateTime inicioRango
+    );
 }
