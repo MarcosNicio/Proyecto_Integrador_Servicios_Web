@@ -214,10 +214,32 @@ class InventarioRepositoryTest {
                 .containsExactly(m2.getIdMovimiento(), m1.getIdMovimiento());
         assertThat(movimientoRepository.countByProductoIdProducto(vacuna.getIdProducto())).isEqualTo(2);
 
+        List<MovimientoInventario> kardexSinFiltros = movimientoRepository.buscarKardex(null, null, null, null);
+        assertThat(kardexSinFiltros).extracting(MovimientoInventario::getIdMovimiento)
+                .contains(m3.getIdMovimiento(), m2.getIdMovimiento(), m1.getIdMovimiento());
+
+        List<MovimientoInventario> kardexSoloTipo = movimientoRepository.buscarKardex(
+                null, TipoMovimiento.ENTRADA, null, null);
+        assertThat(kardexSoloTipo).extracting(MovimientoInventario::getIdMovimiento)
+                .contains(m1.getIdMovimiento())
+                .doesNotContain(m2.getIdMovimiento(), m3.getIdMovimiento());
+
         List<MovimientoInventario> kardexFiltradoTipo = movimientoRepository.buscarKardex(
                 vacuna.getIdProducto(), TipoMovimiento.SALIDA_CONSULTA, null, null);
         assertThat(kardexFiltradoTipo).extracting(MovimientoInventario::getIdMovimiento)
                 .containsExactly(m2.getIdMovimiento());
+
+        List<MovimientoInventario> kardexSoloDesde = movimientoRepository.buscarKardex(
+                null, null, LocalDateTime.of(2026, 11, 15, 0, 0), null);
+        assertThat(kardexSoloDesde).extracting(MovimientoInventario::getIdMovimiento)
+                .contains(m3.getIdMovimiento(), m2.getIdMovimiento())
+                .doesNotContain(m1.getIdMovimiento());
+
+        List<MovimientoInventario> kardexSoloHasta = movimientoRepository.buscarKardex(
+                null, null, null, LocalDateTime.of(2026, 11, 16, 0, 0));
+        assertThat(kardexSoloHasta).extracting(MovimientoInventario::getIdMovimiento)
+                .contains(m2.getIdMovimiento(), m1.getIdMovimiento())
+                .doesNotContain(m3.getIdMovimiento());
 
         List<MovimientoInventario> kardexRango = movimientoRepository.buscarKardex(
                 null, null, LocalDateTime.of(2026, 11, 12, 0, 0), LocalDateTime.of(2026, 11, 25, 0, 0));
