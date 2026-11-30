@@ -13,6 +13,7 @@ import com.veterinaria.clientes.service.ValidadorAccesoCliente;
 import com.veterinaria.common.exception.BusinessException;
 import com.veterinaria.common.exception.ConflictException;
 import com.veterinaria.common.exception.ResourceNotFoundException;
+import com.veterinaria.notificaciones.service.NotificacionService;
 import com.veterinaria.personal.entity.Personal;
 import com.veterinaria.personal.repository.PersonalRepository;
 import com.veterinaria.servicios.entity.Servicio;
@@ -44,6 +45,8 @@ public class CitaService {
     private final ServicioService servicioService;
     private final ValidadorAccesoCliente validadorAccesoCliente;
     private final RecepcionService recepcionService;
+    // Servicio de notificaciones para emitir CONFIRMACION_CITA al agendar o reagendar
+    private final NotificacionService notificacionService;
 
     /**
      * Agenda una cita. Si quien llama es CLIENTE, la mascota debe ser suya; ADMIN y CAJERO agendan
@@ -91,6 +94,9 @@ public class CitaService {
                 .notas(limpiar(dto.getNotas()))
                 .build());
 
+        // Emite automaticamente la confirmacion de cita en canales IN_APP y EMAIL si el cliente tiene usuario activo
+        notificacionService.notificarConfirmacionCita(cita);
+
         return recepcionService.obtenerDetallePorId(cita.getIdCita(), authentication);
     }
 
@@ -135,6 +141,9 @@ public class CitaService {
         cita.setFechaHoraInicio(inicio);
         cita.setFechaHoraFin(fin);
         citaRepository.saveAndFlush(cita);
+
+        // Emite confirmacion del nuevo horario reagendado al propietario de la mascota
+        notificacionService.notificarConfirmacionCita(cita);
 
         return recepcionService.obtenerDetallePorId(cita.getIdCita(), authentication);
     }
