@@ -2,6 +2,7 @@ package com.veterinaria.agenda.controller;
 
 import com.veterinaria.agenda.dto.CitaRecepcionResponseDTO;
 import com.veterinaria.agenda.dto.CitaRequestDTO;
+import com.veterinaria.agenda.dto.ReagendarCitaRequestDTO;
 import com.veterinaria.agenda.service.CitaService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -13,7 +14,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -48,5 +51,25 @@ public class CitaController {
     public ResponseEntity<CitaRecepcionResponseDTO> agendar(@Valid @RequestBody CitaRequestDTO dto,
                                                             Authentication authentication) {
         return ResponseEntity.status(HttpStatus.CREATED).body(citaService.agendar(dto, authentication));
+    }
+
+    @PutMapping("/{idCita}/reagendar")
+    @PreAuthorize("hasAnyRole('ADMIN', 'CAJERO', 'CLIENTE')")
+    @Operation(summary = "Reagendar una cita pendiente",
+            description = "Mueve la cita a otro horario y, si se indica, a otro veterinario. Solo citas PENDIENTE. "
+                    + "La cita no choca con su propio horario actual y conserva su consultorio si sigue libre; "
+                    + "el servicio, la mascota y el costo no cambian. El cliente solo reagenda citas de sus mascotas.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Cita reagendada"),
+            @ApiResponse(responseCode = "400", description = "Datos inválidos, fecha pasada o persona que no es veterinario"),
+            @ApiResponse(responseCode = "401", description = "Sin sesión"),
+            @ApiResponse(responseCode = "403", description = "Rol sin permiso, o un cliente con una cita ajena"),
+            @ApiResponse(responseCode = "404", description = "Cita o veterinario inexistente"),
+            @ApiResponse(responseCode = "409", description = "La cita no está pendiente, el horario no está disponible o no hay consultorio libre")
+    })
+    public ResponseEntity<CitaRecepcionResponseDTO> reagendar(@PathVariable Integer idCita,
+                                                              @Valid @RequestBody ReagendarCitaRequestDTO dto,
+                                                              Authentication authentication) {
+        return ResponseEntity.ok(citaService.reagendar(idCita, dto, authentication));
     }
 }

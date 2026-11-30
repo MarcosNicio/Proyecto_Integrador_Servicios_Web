@@ -91,7 +91,7 @@ public class DisponibilidadService {
      */
     private String calcularSlots(Personal veterinario, Servicio servicio, LocalDate fecha,
                                  List<SlotDisponibleDTO> slots) {
-        Huecos huecos = huecosLibres(veterinario, fecha);
+        Huecos huecos = huecosLibres(veterinario, fecha, null);
         if (huecos.motivo() != null) {
             return huecos.motivo();
         }
@@ -148,7 +148,7 @@ public class DisponibilidadService {
      * Turnos del veterinario recortados al horario de la clínica, menos sus bloqueos y citas activas.
      * Si el día no se puede atender, {@code motivo} explica por qué.
      */
-    private Huecos huecosLibres(Personal veterinario, LocalDate fecha) {
+    private Huecos huecosLibres(Personal veterinario, LocalDate fecha, Integer idCitaExcluir) {
         int dia = fecha.getDayOfWeek().getValue() % 7; // 0 = domingo ... 6 = sábado
         HorarioClinica clinica = horarioClinicaRepository.findByDiaSemana(dia).orElse(null);
         if (clinica == null || !Boolean.TRUE.equals(clinica.getLaborable())) {
@@ -187,6 +187,9 @@ public class DisponibilidadService {
         for (Cita cita : citaRepository
                 .findByVeterinarioIdPersonalAndEstadoNotInAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
                         veterinario.getIdPersonal(), ESTADOS_QUE_LIBERAN, finDia, inicioDia)) {
+            if (idCitaExcluir != null && idCitaExcluir.equals(cita.getIdCita())) {
+                continue; // al reagendar, la cita no choca con su propio horario actual
+            }
             libres = restar(libres, new Intervalo(cita.getFechaHoraInicio(), cita.getFechaHoraFin()));
         }
         return new Huecos(libres, null);
@@ -203,10 +206,21 @@ public class DisponibilidadService {
      */
     public Consultorio comprobarHorarioYElegirConsultorio(Personal veterinario, Servicio servicio,
                                                           LocalDateTime inicio, LocalDateTime fin) {
+        return comprobarHorarioYElegirConsultorio(veterinario, servicio, inicio, fin, null, null);
+    }
+
+    /**
+     * Igual que la anterior pero para mover una cita existente: {@code idCitaExcluir} es la cita que se
+     * mueve (no cuenta como ocupación) y {@code idConsultorioPreferido} es su consultorio actual, que se
+     * conserva si sigue libre en el nuevo horario.
+     */
+    public Consultorio comprobarHorarioYElegirConsultorio(Personal veterinario, Servicio servicio,
+                                                          LocalDateTime inicio, LocalDateTime fin,
+                                                          Integer idCitaExcluir, Integer idConsultorioPreferido) {
         if (!inicio.toLocalDate().equals(fin.toLocalDate())) {
             throw new ConflictException("La cita no puede cruzar la medianoche");
         }
-        Huecos huecos = huecosLibres(veterinario, inicio.toLocalDate());
+        Huecos huecos = huecosLibres(veterinario, inicio.toLocalDate(), idCitaExcluir);
         if (huecos.motivo() != null) {
             throw new ConflictException(huecos.motivo());
         }
@@ -220,10 +234,19 @@ public class DisponibilidadService {
         if (idTipo == null) {
             return null;
         }
-        for (Consultorio consultorio : consultorioRepository.findActivosDelTipoParaReservar(idTipo)) {
-            boolean ocupado = citaRepository
+        List<Consultorio> candidatos = new ArrayList<>(consultorioRepository.findActivosDelTipoParaReservar(idTipo));
+        if (idConsultorioPreferido != null) {
+            candidatos.sort((a, b) -> Boolean.compare(
+                    b.getIdConsultorio().equals(idConsultorioPreferido), a.getIdConsultorio().equals(idConsultorioPreferido)));
+        }
+        for (Consultorio consultorio : candidatos) {
+            boolean ocupado = idCitaExcluir == null
+                    ? citaRepository
                     .existsByConsultorioIdConsultorioAndEstadoNotInAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
-                            consultorio.getIdConsultorio(), ESTADOS_QUE_LIBERAN, fin, inicio);
+                            consultorio.getIdConsultorio(), ESTADOS_QUE_LIBERAN, fin, inicio)
+                    : citaRepository
+                    .existsByConsultorioIdConsultorioAndEstadoNotInAndIdCitaNotAndFechaHoraInicioLessThanAndFechaHoraFinGreaterThan(
+                            consultorio.getIdConsultorio(), ESTADOS_QUE_LIBERAN, idCitaExcluir, fin, inicio);
             if (!ocupado) {
                 return consultorio;
             }
