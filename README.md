@@ -237,6 +237,7 @@ Si todo sale bien, al final aparece:
 | `expediente.controller.CarnetVacunacionControllerTest` | 4 | Carnet: vacuna suelta y desparasitación con fecha por omisión, sin descontar inventario, ligar a una consulta de la misma mascota (y no de otra), fecha de aplicación futura, próxima dosis no posterior, campos faltantes, mascota, producto o consulta inexistentes, mascota de baja, permisos (veterinario y admin registran; cliente y cajero 403; el dueño consulta su carnet) |
 | `expediente.controller.ConsultaSoapControllerTest` | 8 | Guardar la consulta SOAP: consulta completa (peso de la mascota actualizado, receta, carnet, insumos descontados con su movimiento de inventario, cita `COMPLETADA` y orden de cobro de 754.00) y consulta mínima que solo cobra el servicio, permisos (el veterinario de la cita y el admin sí; otro veterinario, cajero y cliente 403; sin sesión 401), solo citas en atención y una sola consulta por cita (409), cita o producto inexistentes (404), insumos de tienda, inactivos o repetidos (400), stock insuficiente (409) y validaciones de campos, rangos y próxima dosis |
 | `expediente.service.ConsultaSoapAtomicidadTest` | 1 | Con transacciones reales: si un insumo no tiene stock no queda nada de la consulta (ni receta, carnet, orden de cobro, peso nuevo, ni el descuento del insumo anterior) y la cita sigue en atención. Sus datos llevan el sufijo `@soap.atom.test` y se borran antes y después |
+| `notificaciones.controller.NotificacionControllerTest` | 8 | Notificaciones: avisos automáticos al agendar y reagendar (bandeja `IN_APP` y correo en la bitácora), cliente sin cuenta web sin avisos, bandeja con filtros por tipo y categoría, programar (inmediata, a futuro en cola `PENDIENTE` y cola vencida despachada), recordatorio de 24 h una sola vez y solo para citas pendientes en la ventana, alerta de vacuna solo para la última dosis de cada biológico y sin duplicar, recibo de pago solo al completar el total, y permisos (bitácora, programar y ejecutar solo ADMIN; sin sesión 401) y validaciones |
 | `agenda.controller.HorarioClinicaControllerTest` | 19 | Horario de la clínica: consulta por cualquier rol con sesión, 401 sin sesión, guardado sin segundos, reenvío tal cual del `GET`, semana incompleta o con día repetido, día fuera de rango, campos faltantes, cierre antes de la apertura, hora inválida, turnos que quedarían fuera (409, no se guarda nada, lista de varios, más de diez) y permisos por rol |
 | `agenda.repository.ConfigClinicaRepositoryTest` | 12 | Horario de la clínica, tipos de consultorio y consultorios contra la base: datos iniciales, búsquedas sin importar mayúsculas, filtros por tipo y activos, conteo de consultorios activos y reglas de la base (día repetido, cierre antes de la apertura, nombre de tipo repetido, consultorio sin tipo) |
 | `personal.controller.BloqueoDisponibilidadControllerTest` | 18 | Bloqueos: alta con fechas sin segundos, ausencia que ya empezó, lista sin terminados salvo `incluirPasados`, motivo inválido, fin antes del inicio, bloqueo ya terminado, bloqueos encimados (409), seguidos permitidos, edición, borrado, historial intocable, bloqueo de otra persona (404) y permisos por rol |
@@ -1106,6 +1107,32 @@ $hist.Respuesta.curvaPeso.pesoKg
 | 114. Historial del dueño | `200`; `1` consulta con su receta `Metronidazol 250 mg cada 12 h`; `2` en el carnet si ya se hizo el caso 116, si no `1`; peso `4.2` |
 | 115. Otro cliente / admin / sin token | `403` / `200` / `401` |
 | 116. Vacuna suelta / fecha futura / cliente | `201` / `400` / `403`; el carnet muestra `Triple felina` y `Rabia`; otro cliente `403` |
+
+##### Notificaciones (casos 117 a 119)
+
+Continúan con las citas de Ana de los casos 100 y 105 (agendar y reagendar avisan por la bandeja y por correo):
+
+```powershell
+# 117. Ana ve en su bandeja los avisos de su cita (uno al agendar y otro al reagendar) → 200 y 2 avisos CONFIRMACION_CITA de la categoría CITAS
+$bandeja = Invoke-Api GET "/notificaciones/mis-notificaciones" -Token $tAna
+$bandeja.Codigo
+$bandeja.Respuesta | Select-Object tipo, canal, categoria, estado, destino
+
+# 118. El admin ejecuta los recordatorios bajo demanda → 200 con el resumen; la bitácora del admin muestra los correos (simulados, estado ENVIADA)
+(Invoke-Api POST "/notificaciones/ejecutar-recordatorios" -Token $token).Codigo
+(Invoke-Api GET "/notificaciones?canal=EMAIL&tipo=CONFIRMACION_CITA" -Token $token).Respuesta | Select-Object correoUsuario, estado
+
+# 119. Un cliente no puede ver la bitácora ni ejecutar recordatorios → 403; sin token → 401
+(Invoke-Api GET "/notificaciones" -Token $tAna).Codigo
+(Invoke-Api POST "/notificaciones/ejecutar-recordatorios" -Token $tAna).Codigo
+(Invoke-Api GET "/notificaciones/mis-notificaciones").Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 117. Bandeja de Ana | `200`; 2 avisos `CONFIRMACION_CITA`, canal `IN_APP`, estado `ENVIADA`, destino `/cliente/citas` |
+| 118. Recordatorios y bitácora | `200`; correos de `ana.citas@correo.com` en `ENVIADA` |
+| 119. Cliente / sin token | `403`, `403` / `401` |
 
 #### Borrar las cuentas de prueba
 
@@ -2300,3 +2327,37 @@ Solo `idMascota`, `tipo` (`VACUNA` o `DESPARASITACION`) y `nombreBiologico` son 
 **No descuenta inventario**: `idProducto` solo deja constancia de qué producto se usó. Si salió del almacén, se registra su salida aparte o se incluye como insumo al guardar la consulta.
 
 **`GET /api/carnet-vacunacion/mascota/{idMascota}`**: el carnet de la mascota, de la aplicación más reciente a la más antigua. Lo ven veterinario y ADMIN, y el CLIENTE solo el de sus mascotas (`403` si no); el cajero recibe `403`.
+
+## Notificaciones y recordatorios (`notificaciones`)
+
+Avisos al cliente por la **bandeja de la aplicación** (`IN_APP`) y por **correo** (`EMAIL`) para cuatro eventos: `CONFIRMACION_CITA`, `RECORDATORIO_24H`, `ALERTA_VACUNA` y `RECIBO_PAGO`. Tabla `NOTIFICACIONES`. Un cliente sin cuenta web, o con la cuenta inactiva, no recibe avisos y eso no impide agendar ni cobrar.
+
+**Cuándo se generan**
+- **Al agendar o reagendar una cita:** `CONFIRMACION_CITA`.
+- **Al liquidar el 100 % de una orden en caja:** `RECIBO_PAGO` (los abonos parciales no avisan).
+- **Cada hora:** `RECORDATORIO_24H` para las citas `PENDIENTE` que empiezan en las próximas 24 horas.
+- **Cada día a las 08:00:** `ALERTA_VACUNA` cuando la **última** aplicación de un biológico tiene la próxima dosis dentro de la ventana (7 días antes o después por omisión). Una dosis ya reforzada no avisa.
+- **Cada 15 minutos:** despacha la cola de avisos programados cuya hora ya llegó.
+- Los recordatorios y las alertas **no se duplican** aunque el proceso corra varias veces.
+
+### Endpoints: `/api/notificaciones`
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /mis-notificaciones` | Cualquier usuario con sesión | Su bandeja (`IN_APP` ya enviadas), con filtros opcionales `?tipo=` y `?categoria=CITAS\|VACUNAS\|PAGOS`. Cada aviso trae `titulo`, `categoria` y la ruta `destino` del frontend |
+| `GET /` | ADMIN | Bitácora de todos los canales, filtrable por `idUsuario`, `tipo`, `canal` y `estado` |
+| `POST /programar` | ADMIN | Emite un aviso de inmediato o, con `fechaProgramada` futura, lo deja `PENDIENTE` en la cola (`201`) |
+| `POST /ejecutar-recordatorios` | ADMIN | Corre ahora los recordatorios de 24 h, las alertas de vacunas y la cola, y devuelve el resumen |
+
+### Configuración (`application.properties`)
+
+| Propiedad (variable de entorno) | Por omisión | Para qué |
+|---|---|---|
+| `app.notificaciones.email.enabled` (`NOTIFICACIONES_EMAIL_ENABLED`) | `false` | `false`: el correo solo se registra en el log (modo simulado). `true`: envía por SMTP real |
+| `app.notificaciones.scheduler.enabled` | `true` | Activa o apaga los procesos programados |
+| `app.notificaciones.vacunas.dias-anticipacion` | `7` | Días de la ventana de alertas de vacunas |
+| `spring.mail.properties.mail.smtp.*timeout` (`MAIL_TIMEOUT_MS`...) | `5000` ms | Tiempo máximo del servidor SMTP |
+
+- Si el correo falla, el aviso queda `FALLIDA` y **no se deshace** la cita ni el cobro.
+- Con el correo real activado, el envío ocurre dentro de la operación de agendar o cobrar, por eso hay un límite de 5 segundos al SMTP: un servidor lento no debe mantener bloqueadas las agendas.
+- Un cuerpo inválido en un endpoint de ADMIN responde `400` antes de revisar el rol; con un cuerpo válido, un rol sin permiso recibe `403`.
