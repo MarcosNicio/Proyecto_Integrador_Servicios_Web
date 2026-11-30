@@ -2,7 +2,11 @@ package com.veterinaria.personal.repository;
 
 import com.veterinaria.auth.entity.Rol;
 import com.veterinaria.personal.entity.Personal;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 import java.util.Optional;
@@ -27,4 +31,12 @@ public interface PersonalRepository extends JpaRepository<Personal, Integer> {
 
     /** Personal con un rol (ej. solo veterinarios), ordenado por apellidos y nombre. */
     List<Personal> findByUsuarioRolOrderByApellidosAscNombreAsc(Rol rol);
+
+    /**
+     * Una persona del personal con bloqueo de escritura. Lo usa el agendado de citas para atender de
+     * una en una las citas de un mismo veterinario y así no encimar horarios.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Personal p WHERE p.idPersonal = :id")
+    Optional<Personal> findByIdParaReservar(@Param("id") Integer id);
 }

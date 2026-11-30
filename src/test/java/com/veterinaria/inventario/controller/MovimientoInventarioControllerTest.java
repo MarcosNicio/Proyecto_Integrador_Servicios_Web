@@ -237,8 +237,30 @@ class MovimientoInventarioControllerTest {
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].referencia").value("Compra 1"));
 
-        // Kardex general filtrado por producto y rango de fechas valido
+        // Kardex general sin filtros de fecha ni producto
+        mockMvc.perform(get(URL_MOVIMIENTOS))
+                .andExpect(status().isOk());
+
+        // Kardex general filtrado solo por tipo (fechas e idProducto nulos)
+        mockMvc.perform(get(URL_MOVIMIENTOS)
+                        .param("tipoMovimiento", "ENTRADA"))
+                .andExpect(status().isOk());
+
+        // Kardex general filtrado solo por desde o solo por hasta
         LocalDateTime ahora = LocalDateTime.now();
+        mockMvc.perform(get(URL_MOVIMIENTOS)
+                        .param("idProducto", productoActivo.getIdProducto().toString())
+                        .param("desde", ahora.minusMinutes(5).toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)));
+
+        mockMvc.perform(get(URL_MOVIMIENTOS)
+                        .param("idProducto", productoActivo.getIdProducto().toString())
+                        .param("hasta", ahora.plusMinutes(5).toString()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(2)));
+
+        // Kardex general filtrado por producto y rango de fechas valido
         mockMvc.perform(get(URL_MOVIMIENTOS)
                         .param("idProducto", productoActivo.getIdProducto().toString())
                         .param("desde", ahora.minusMinutes(5).toString())
