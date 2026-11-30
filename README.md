@@ -238,6 +238,8 @@ Si todo sale bien, al final aparece:
 | `expediente.controller.ConsultaSoapControllerTest` | 8 | Guardar la consulta SOAP: consulta completa (peso de la mascota actualizado, receta, carnet, insumos descontados con su movimiento de inventario, cita `COMPLETADA` y orden de cobro de 754.00) y consulta mínima que solo cobra el servicio, permisos (el veterinario de la cita y el admin sí; otro veterinario, cajero y cliente 403; sin sesión 401), solo citas en atención y una sola consulta por cita (409), cita o producto inexistentes (404), insumos de tienda, inactivos o repetidos (400), stock insuficiente (409) y validaciones de campos, rangos y próxima dosis |
 | `expediente.service.ConsultaSoapAtomicidadTest` | 1 | Con transacciones reales: si un insumo no tiene stock no queda nada de la consulta (ni receta, carnet, orden de cobro, peso nuevo, ni el descuento del insumo anterior) y la cita sigue en atención. Sus datos llevan el sufijo `@soap.atom.test` y se borran antes y después |
 | `notificaciones.controller.NotificacionControllerTest` | 8 | Notificaciones: avisos automáticos al agendar y reagendar (bandeja `IN_APP` y correo en la bitácora), cliente sin cuenta web sin avisos, bandeja con filtros por tipo y categoría, programar (inmediata, a futuro en cola `PENDIENTE` y cola vencida despachada), recordatorio de 24 h una sola vez y solo para citas pendientes en la ventana, alerta de vacuna solo para la última dosis de cada biológico y sin duplicar, recibo de pago solo al completar el total, y permisos (bitácora, programar y ejecutar solo ADMIN; sin sesión 401) y validaciones |
+| `common.util.PdfGeneradorTest` | 4 | Generador de PDFs sin base de datos: la receta es un PDF válido con membrete, veterinario y cédula, paciente, diagnóstico y dosificación; con datos opcionales vacíos no imprime `null`; el ticket trae folio, renglones, IVA, forma de pago y totales; y un ticket con 80 renglones ocupa varias páginas |
+| `documentos.controller.DocumentoPdfControllerTest` | 4 | Descarga de PDFs: la receta (`application/pdf`, contenido, nombre del archivo y dirección guardada), permisos de la receta (veterinario y admin sí; otro cliente y cajero 403; sin sesión 401; inexistente 404), el recibo de una orden liquidada con su desglose y totales, y el recibo con la orden a medias (409), de otro cliente o del veterinario (403) y de cada uno de los pagos de una orden |
 | `agenda.controller.HorarioClinicaControllerTest` | 19 | Horario de la clínica: consulta por cualquier rol con sesión, 401 sin sesión, guardado sin segundos, reenvío tal cual del `GET`, semana incompleta o con día repetido, día fuera de rango, campos faltantes, cierre antes de la apertura, hora inválida, turnos que quedarían fuera (409, no se guarda nada, lista de varios, más de diez) y permisos por rol |
 | `agenda.repository.ConfigClinicaRepositoryTest` | 12 | Horario de la clínica, tipos de consultorio y consultorios contra la base: datos iniciales, búsquedas sin importar mayúsculas, filtros por tipo y activos, conteo de consultorios activos y reglas de la base (día repetido, cierre antes de la apertura, nombre de tipo repetido, consultorio sin tipo) |
 | `personal.controller.BloqueoDisponibilidadControllerTest` | 18 | Bloqueos: alta con fechas sin segundos, ausencia que ya empezó, lista sin terminados salvo `incluirPasados`, motivo inválido, fin antes del inicio, bloqueo ya terminado, bloqueos encimados (409), seguidos permitidos, edición, borrado, historial intocable, bloqueo de otra persona (404) y permisos por rol |
@@ -1133,6 +1135,47 @@ $bandeja.Respuesta | Select-Object tipo, canal, categoria, estado, destino
 | 117. Bandeja de Ana | `200`; 2 avisos `CONFIRMACION_CITA`, canal `IN_APP`, estado `ENVIADA`, destino `/cliente/citas` |
 | 118. Recordatorios y bitácora | `200`; correos de `ana.citas@correo.com` en `ENVIADA` |
 | 119. Cliente / sin token | `403`, `403` / `401` |
+
+##### Documentos PDF (casos 120 a 122)
+
+Continúan con la consulta de Michi del caso 112 (con su receta y su orden de cobro de 754.00). Como las descargas no son JSON, usan esta función aparte, que guarda el PDF en la carpeta temporal y devuelve el código HTTP:
+
+```powershell
+function Get-Pdf($Ruta, $Token = $null, $Archivo = $null) {
+    $h = @{}; if ($Token) { $h.Authorization = "Bearer $Token" }
+    try {
+        $r = Invoke-WebRequest -Uri "$api$Ruta" -Headers $h -UseBasicParsing -OutFile $Archivo -PassThru
+        "$([int]$r.StatusCode) $($r.Headers['Content-Type'])"
+    } catch { [int]$_.Exception.Response.StatusCode }
+}
+
+# 120. Beto (el dueño) descarga la receta de Michi → 200 application/pdf (abre el archivo para verla); Ana no puede → 403; sin token → 401
+$idReceta = $soap.Respuesta.receta.idReceta
+Get-Pdf "/recetas/$idReceta/pdf" $tBeto "$env:TEMPeceta.pdf"
+(Get-Item "$env:TEMPeceta.pdf").Length
+Get-Pdf "/recetas/$idReceta/pdf" $tAna
+Get-Pdf "/recetas/$idReceta/pdf"
+
+# 121. La orden de la consulta (754.00): con un abono de 300 todavía no hay recibo → 409; al liquidar se descarga → 200 application/pdf
+$idOrden = $soap.Respuesta.idOrdenCobro
+$abono = Invoke-Api POST "/caja/ordenes/$idOrden/cobrar" @{ pagos = @(@{ metodoPago = "EFECTIVO"; monto = 300 }) } $token
+$idPago = $abono.Respuesta.pagos[0].idPago
+Get-Pdf "/pagos/$idPago/pdf" $token
+(Invoke-Api POST "/caja/ordenes/$idOrden/cobrar" @{ pagos = @(@{ metodoPago = "TARJETA"; monto = 454; referenciaPago = "AUT-1" }) } $token).Respuesta.estado
+Get-Pdf "/pagos/$idPago/pdf" $tBeto "$env:TEMPecibo.pdf"
+(Get-Item "$env:TEMPecibo.pdf").Length
+
+# 122. Ana no puede bajar el recibo de Beto → 403; la veterinaria no accede a recibos → 403; pago inexistente → 404
+Get-Pdf "/pagos/$idPago/pdf" $tAna
+Get-Pdf "/pagos/$idPago/pdf" $tVera
+Get-Pdf "/pagos/999999/pdf" $token
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 120. Receta del dueño / otro cliente / sin token | `200 application/pdf` con tamaño mayor a 0; `403`; `401` |
+| 121. Recibo con la orden a medias / liquidada | `409`; `PAGADA` y luego `200 application/pdf` |
+| 122. Otro cliente / veterinaria / inexistente | `403`, `403`, `404` |
 
 #### Borrar las cuentas de prueba
 
@@ -2361,3 +2404,24 @@ Avisos al cliente por la **bandeja de la aplicación** (`IN_APP`) y por **correo
 - Si el correo falla, el aviso queda `FALLIDA` y **no se deshace** la cita ni el cobro.
 - Con el correo real activado, el envío ocurre dentro de la operación de agendar o cobrar, por eso hay un límite de 5 segundos al SMTP: un servidor lento no debe mantener bloqueadas las agendas.
 - Un cuerpo inválido en un endpoint de ADMIN responde `400` antes de revisar el rol; con un cuerpo válido, un rol sin permiso recibe `403`.
+
+## Documentos PDF (`documentos`)
+
+Descarga de la **receta médica** y del **recibo de pago** en PDF. El generador (`common/util/PdfGenerador`, con OpenPDF) solo recibe datos ya armados y devuelve los bytes, sin consultar la base; el servicio `DocumentoPdfService` junta los datos y los controladores responden `application/pdf` con disposición `inline` (el navegador lo muestra).
+
+| Endpoint | Quién | Contenido |
+|---|---|---|
+| `GET /api/recetas/{idReceta}/pdf` | ADMIN, VETERINARIO y el CLIENTE dueño de la mascota | Membrete de la clínica, folio `REC-000012`, veterinario con su cédula, paciente (especie, raza y peso), propietario, motivo, diagnóstico, medicamentos y dosis, indicaciones y plan |
+| `GET /api/pagos/{idPago}/pdf` | ADMIN, CAJERO y el CLIENTE de la orden | Folio del recibo, datos del cliente, renglones con cantidad, precio e importe, subtotal, IVA, total, forma de pago, monto de ese pago y total pagado de la orden |
+
+| Regla | Si no se cumple |
+|---|---|
+| La receta o el pago deben existir | `404` |
+| Un cliente solo descarga documentos de sus mascotas u órdenes | `403` |
+| El cajero no accede a recetas y el veterinario no accede a recibos (es información clínica o de caja) | `403` |
+| **El recibo solo existe cuando la orden está liquidada (`PAGADA`)**; mientras haya abonos pendientes, ningún pago de esa orden da recibo | `409` |
+| Sin sesión | `401` |
+
+- Cada pago de una orden mixta tiene su propio recibo, con su folio, su forma de pago y su monto, y el total pagado de la orden.
+- La primera descarga guarda la dirección del documento (`RECETAS_MEDICAS.archivo_pdf_url` y `PAGOS.recibo_pdf_url`). El PDF **se genera en cada descarga** con los datos del momento; no se guarda el archivo.
+- El membrete se configura en `application.properties` (o con variables de entorno): `app.clinica.nombre` (`CLINICA_NOMBRE`), `app.clinica.direccion`, `app.clinica.telefono` y `app.clinica.rfc`. Mientras no se cambien, el membrete dice "por configurar".
