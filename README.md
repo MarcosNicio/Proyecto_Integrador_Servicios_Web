@@ -234,6 +234,7 @@ Si todo sale bien, al final aparece:
 | `agenda.service.CitaConcurrenciaTest` | 2 | Agendado simultáneo con hilos reales (sin transacción de prueba): ocho peticiones al mismo horario con el mismo veterinario (gana una y siete reciben 409) y tres veterinarios al mismo horario con solo dos consultorios de Consulta (caben dos, en consultorios distintos). Sin el bloqueo de la fila del veterinario y de los consultorios, ambas fallan. Crean datos con el sufijo `@conc.test` y los borran antes y después |
 | `agenda.controller.CitaReagendarControllerTest` | 13 | Reagendar citas: el cliente mueve su cita pendiente (solo cambia el horario), mover dentro de su propio horario y al mismo horario, horario ocupado o encimado a medias (409) y contiguo permitido, el horario liberado queda disponible para otra cita, cambio de veterinario (con horario libre, sin turno, ya ocupado), consultorio conservado si sigue libre y cambiado si se ocupó, sin consultorio libre (409), solo citas pendientes (409 en los otros cinco estados), cita ajena (403), admin y cajero sí, veterinario (403) y sin sesión (401), cita o veterinario inexistentes (404) y fecha pasada, segundos, persona que no es veterinario y campos faltantes (400) |
 | `expediente.controller.ExpedienteControllerTest` | 4 | Historial clínico: consultas de la más reciente a la más antigua con sus recetas y las aplicaciones de cada una, carnet completo con la aplicación suelta, curva de peso (de la más antigua a la más reciente y sin las consultas que no midieron peso), antecedentes, mascota sin historial (listas vacías), permisos (cliente solo las suyas, veterinario y admin cualquiera, cajero 403, sin sesión 401) y mascota inexistente (404) |
+| `expediente.controller.CarnetVacunacionControllerTest` | 4 | Carnet: vacuna suelta y desparasitación con fecha por omisión, sin descontar inventario, ligar a una consulta de la misma mascota (y no de otra), fecha de aplicación futura, próxima dosis no posterior, campos faltantes, mascota, producto o consulta inexistentes, mascota de baja, permisos (veterinario y admin registran; cliente y cajero 403; el dueño consulta su carnet) |
 | `expediente.controller.ConsultaSoapControllerTest` | 8 | Guardar la consulta SOAP: consulta completa (peso de la mascota actualizado, receta, carnet, insumos descontados con su movimiento de inventario, cita `COMPLETADA` y orden de cobro de 754.00) y consulta mínima que solo cobra el servicio, permisos (el veterinario de la cita y el admin sí; otro veterinario, cajero y cliente 403; sin sesión 401), solo citas en atención y una sola consulta por cita (409), cita o producto inexistentes (404), insumos de tienda, inactivos o repetidos (400), stock insuficiente (409) y validaciones de campos, rangos y próxima dosis |
 | `expediente.service.ConsultaSoapAtomicidadTest` | 1 | Con transacciones reales: si un insumo no tiene stock no queda nada de la consulta (ni receta, carnet, orden de cobro, peso nuevo, ni el descuento del insumo anterior) y la cita sigue en atención. Sus datos llevan el sufijo `@soap.atom.test` y se borran antes y después |
 | `agenda.controller.HorarioClinicaControllerTest` | 19 | Horario de la clínica: consulta por cualquier rol con sesión, 401 sin sesión, guardado sin segundos, reenvío tal cual del `GET`, semana incompleta o con día repetido, día fuera de rango, campos faltantes, cierre antes de la apertura, hora inválida, turnos que quedarían fuera (409, no se guarda nada, lista de varios, más de diez) y permisos por rol |
@@ -1074,7 +1075,7 @@ $soap.Respuesta | Select-Object idConsulta, estadoCita, pesoKg, idOrdenCobro, to
 | 112. Consulta completa | `201`; `COMPLETADA`; total `754.00` |
 | 113. Efectos y repetir | stock `8` y `4`; peso `4.2`; orden `PENDIENTE_COBRO` con total `754.00`; `409` |
 
-##### Historial clínico (casos 114 y 115)
+##### Historial y carnet (casos 114 a 116)
 
 Continúan con la consulta guardada de Michi en el caso 112:
 
@@ -1091,12 +1092,20 @@ $hist.Respuesta.curvaPeso.pesoKg
 (Invoke-Api GET "/expediente/mascota/$idMBeto" -Token $tAna).Codigo
 (Invoke-Api GET "/expediente/mascota/$idMBeto" -Token $token).Codigo
 (Invoke-Api GET "/expediente/mascota/$idMBeto").Codigo
+
+# 116. La veterinaria registra una vacuna suelta para Michi → 201; con fecha futura → 400; Beto no puede registrar → 403; el carnet de Michi ya tiene 2 registros
+(Invoke-Api POST "/carnet-vacunacion" @{ idMascota = $idMBeto; tipo = "VACUNA"; nombreBiologico = "Triple felina"; lote = "L-9"; fechaProximaDosis = "2032-06-09" } $tVera).Codigo
+(Invoke-Api POST "/carnet-vacunacion" @{ idMascota = $idMBeto; tipo = "VACUNA"; nombreBiologico = "Triple felina"; fechaAplicacion = "2099-01-01" } $tVera).Codigo
+(Invoke-Api POST "/carnet-vacunacion" @{ idMascota = $idMBeto; tipo = "VACUNA"; nombreBiologico = "Triple felina" } $tBeto).Codigo
+(Invoke-Api GET "/carnet-vacunacion/mascota/$idMBeto" -Token $tBeto).Respuesta.nombreBiologico
+(Invoke-Api GET "/carnet-vacunacion/mascota/$idMBeto" -Token $tAna).Codigo
 ```
 
 | Caso | Resultado esperado |
 |---|---|
-| 114. Historial del dueño | `200`; `1` consulta con su receta `Metronidazol 250 mg cada 12 h`, `1` registro en el carnet y peso `4.2` |
+| 114. Historial del dueño | `200`; `1` consulta con su receta `Metronidazol 250 mg cada 12 h`; `2` en el carnet si ya se hizo el caso 116, si no `1`; peso `4.2` |
 | 115. Otro cliente / admin / sin token | `403` / `200` / `401` |
+| 116. Vacuna suelta / fecha futura / cliente | `201` / `400` / `403`; el carnet muestra `Triple felina` y `Rabia`; otro cliente `403` |
 
 #### Borrar las cuentas de prueba
 
@@ -2199,7 +2208,7 @@ Mueve una cita a otro horario y, si se quiere, a otro veterinario. Pueden hacerl
 
 ## Expediente clínico (`expediente`)
 
-Guarda la consulta médica de una cita en formato SOAP y todo lo que depende de ella, y permite consultar el historial clínico de una mascota. Las tablas son `CONSULTAS_SOAP`, `RECETAS_MEDICAS` y `CARNET_VACUNACION`. Para el cobro usa el contrato de caja `crearPreCuentaDesdeConsulta`; para el inventario, `registrarSalidaConsulta`.
+Guarda la consulta médica de una cita en formato SOAP y todo lo que depende de ella, y permite consultar el historial clínico y el carnet de vacunación de una mascota. Las tablas son `CONSULTAS_SOAP`, `RECETAS_MEDICAS` y `CARNET_VACUNACION`. Para el cobro usa el contrato de caja `crearPreCuentaDesdeConsulta`; para el inventario, `registrarSalidaConsulta`.
 
 ### Guardar la consulta: `POST /api/consultas-soap`
 
@@ -2258,3 +2267,36 @@ Responde `200` con:
 - `curvaPeso`: el peso medido en cada consulta, **de la más antigua a la más reciente** (las consultas sin peso no aparecen).
 
 Una mascota sin historial responde `200` con las listas vacías; una mascota inexistente, `404`. Se hace una consulta a la base por tabla, no una por consulta médica.
+
+### Carnet de vacunación: `/api/carnet-vacunacion`
+
+**`POST /api/carnet-vacunacion`**: registra una vacuna o desparasitación (solo **veterinario** o **ADMIN**). Sirve para lo aplicado fuera de una consulta, o para ligarlo a una consulta ya guardada con `idConsulta`. Lo aplicado *dentro* de la consulta se registra con `POST /api/consultas-soap`.
+
+```json
+{
+  "idMascota": 5,
+  "tipo": "VACUNA",
+  "nombreBiologico": "Triple felina",
+  "lote": "L-9",
+  "fechaAplicacion": "2031-06-10",
+  "fechaProximaDosis": "2032-06-10",
+  "idProducto": 7,
+  "idConsulta": 3
+}
+```
+
+Solo `idMascota`, `tipo` (`VACUNA` o `DESPARASITACION`) y `nombreBiologico` son obligatorios.
+
+| Regla | Si no se cumple |
+|---|---|
+| Mascota, tipo y biológico obligatorios; biológico máximo 120 caracteres y lote 50 | `400`, `errors.<campo>` |
+| La mascota, la consulta y el producto, si se indican, deben existir | `404` |
+| La mascota no puede estar dada de baja | `400` |
+| La fecha de aplicación (hoy por omisión) no puede ser futura | `400` |
+| La próxima dosis debe ser posterior a la aplicación | `400` |
+| La consulta indicada debe ser de esa misma mascota | `400` |
+| Rol sin permiso (cliente, cajero) | `403`; sin sesión `401` |
+
+**No descuenta inventario**: `idProducto` solo deja constancia de qué producto se usó. Si salió del almacén, se registra su salida aparte o se incluye como insumo al guardar la consulta.
+
+**`GET /api/carnet-vacunacion/mascota/{idMascota}`**: el carnet de la mascota, de la aplicación más reciente a la más antigua. Lo ven veterinario y ADMIN, y el CLIENTE solo el de sus mascotas (`403` si no); el cajero recibe `403`.
