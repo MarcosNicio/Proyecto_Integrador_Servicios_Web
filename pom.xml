@@ -44,6 +44,11 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-webmvc</artifactId>
 		</dependency>
+		<!-- Correo electronico: soporte SMTP para envio de confirmaciones, recibos y recordatorios -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-mail</artifactId>
+		</dependency>
 		<!-- Seguridad: protege las rutas de la API y cifra contraseñas con BCrypt -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
