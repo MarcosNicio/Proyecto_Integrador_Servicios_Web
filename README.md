@@ -233,6 +233,8 @@ Si todo sale bien, al final aparece:
 | `agenda.controller.CitaControllerTest` | 18 | Agendar citas: el cliente agenda su mascota (queda `PENDIENTE` con consultorio y costo), costo con la tarifa de la especie y el peso (y precio base fuera de todo rango), admin y cajero agendan por cualquier cliente, mascota ajena (403), veterinario sin permiso (403) y sin sesión (401), el horario agendado deja de ofrecerse, mismo horario o encimado a medias (409), citas canceladas y no-show que liberan el horario, un consultorio distinto por cita simultánea y sin consultorio libre (409), servicio sin tipo de consultorio, fuera del turno o que no cabe en él (409), bloqueos, día sin turno, fecha pasada o con segundos (400), mascota, servicio o veterinario inexistentes (404), mascota de baja, servicio inactivo o persona que no es veterinario (400) y campos faltantes o notas muy largas (400) |
 | `agenda.service.CitaConcurrenciaTest` | 2 | Agendado simultáneo con hilos reales (sin transacción de prueba): ocho peticiones al mismo horario con el mismo veterinario (gana una y siete reciben 409) y tres veterinarios al mismo horario con solo dos consultorios de Consulta (caben dos, en consultorios distintos). Sin el bloqueo de la fila del veterinario y de los consultorios, ambas fallan. Crean datos con el sufijo `@conc.test` y los borran antes y después |
 | `agenda.controller.CitaReagendarControllerTest` | 13 | Reagendar citas: el cliente mueve su cita pendiente (solo cambia el horario), mover dentro de su propio horario y al mismo horario, horario ocupado o encimado a medias (409) y contiguo permitido, el horario liberado queda disponible para otra cita, cambio de veterinario (con horario libre, sin turno, ya ocupado), consultorio conservado si sigue libre y cambiado si se ocupó, sin consultorio libre (409), solo citas pendientes (409 en los otros cinco estados), cita ajena (403), admin y cajero sí, veterinario (403) y sin sesión (401), cita o veterinario inexistentes (404) y fecha pasada, segundos, persona que no es veterinario y campos faltantes (400) |
+| `expediente.controller.ConsultaSoapControllerTest` | 8 | Guardar la consulta SOAP: consulta completa (peso de la mascota actualizado, receta, carnet, insumos descontados con su movimiento de inventario, cita `COMPLETADA` y orden de cobro de 754.00) y consulta mínima que solo cobra el servicio, permisos (el veterinario de la cita y el admin sí; otro veterinario, cajero y cliente 403; sin sesión 401), solo citas en atención y una sola consulta por cita (409), cita o producto inexistentes (404), insumos de tienda, inactivos o repetidos (400), stock insuficiente (409) y validaciones de campos, rangos y próxima dosis |
+| `expediente.service.ConsultaSoapAtomicidadTest` | 1 | Con transacciones reales: si un insumo no tiene stock no queda nada de la consulta (ni receta, carnet, orden de cobro, peso nuevo, ni el descuento del insumo anterior) y la cita sigue en atención. Sus datos llevan el sufijo `@soap.atom.test` y se borran antes y después |
 | `agenda.controller.HorarioClinicaControllerTest` | 19 | Horario de la clínica: consulta por cualquier rol con sesión, 401 sin sesión, guardado sin segundos, reenvío tal cual del `GET`, semana incompleta o con día repetido, día fuera de rango, campos faltantes, cierre antes de la apertura, hora inválida, turnos que quedarían fuera (409, no se guarda nada, lista de varios, más de diez) y permisos por rol |
 | `agenda.repository.ConfigClinicaRepositoryTest` | 12 | Horario de la clínica, tipos de consultorio y consultorios contra la base: datos iniciales, búsquedas sin importar mayúsculas, filtros por tipo y activos, conteo de consultorios activos y reglas de la base (día repetido, cierre antes de la apertura, nombre de tipo repetido, consultorio sin tipo) |
 | `personal.controller.BloqueoDisponibilidadControllerTest` | 18 | Bloqueos: alta con fechas sin segundos, ausencia que ya empezó, lista sin terminados salvo `incluirPasados`, motivo inválido, fin antes del inicio, bloqueo ya terminado, bloqueos encimados (409), seguidos permitidos, edición, borrado, historial intocable, bloqueo de otra persona (404) y permisos por rol |
@@ -1020,6 +1022,57 @@ $mov.Respuesta | Select-Object estado, fechaHoraInicio, fechaHoraFin, costoEstim
 | 107. Cita ajena / sin token | `403` / `401` |
 | 108. Marcar llegada y luego reagendar | `200`, `409` |
 
+##### Consulta SOAP (casos 109 a 113)
+
+Continúan con la cita de Michi de los casos 106 a 108 (ya está en `EN_SALA_ESPERA`) y con la veterinaria Vera:
+
+```powershell
+# 109. Crear un insumo y un medicamento con stock, y pasar la cita de Michi a EN_ATENCION → 201, 201 y 200
+$ins = Invoke-Api POST "/inventario/productos" @{ sku = "SUERO-MANUAL"; nombre = "Suero Manual"; tipo = "INSUMO_CLINICO"; unidadMedida = "pieza"; precioUnitario = 50; stockInicial = 5 } $token
+$med = Invoke-Api POST "/inventario/productos" @{ sku = "ANTIB-MANUAL"; nombre = "Antibiótico Manual"; tipo = "MEDICAMENTO"; unidadMedida = "caja"; precioUnitario = 100; stockInicial = 10 } $token
+$ins.Codigo; $med.Codigo
+$idIns = $ins.Respuesta.idProducto; $idMed = $med.Respuesta.idProducto
+$idCitaM = $citaBeto.Respuesta.idCita
+(Invoke-Api PATCH "/recepcion/citas/$idCitaM/atencion" -Token $token).Codigo
+
+# 110. Un insumo sin stock suficiente → 409 y no se guarda nada (la cita sigue en atención y el stock intacto)
+$tVera = (Invoke-Api POST "/auth/login" @{ correo = "vera.agenda@veterinaria.com"; password = "Inicial123" }).Respuesta.token
+(Invoke-Api POST "/consultas-soap" @{ idCita = $idCitaM; motivoConsulta = "Vómito"; diagnostico = "Gastroenteritis"; insumos = @(@{ idProducto = $idIns; cantidad = 6 }) } $tVera).Codigo
+(Invoke-Api GET "/recepcion/citas/$idCitaM" -Token $token).Respuesta.estado
+(Invoke-Api GET "/inventario/productos/$idIns" -Token $token).Respuesta.stockActual
+
+# 111. El cliente no puede guardar consultas → 403; sin token → 401
+$cuerpoSoap = @{ idCita = $idCitaM; motivoConsulta = "Vómito"; diagnostico = "Gastroenteritis" }
+(Invoke-Api POST "/consultas-soap" $cuerpoSoap $tBeto).Codigo
+(Invoke-Api POST "/consultas-soap" $cuerpoSoap).Codigo
+
+# 112. La veterinaria guarda la consulta completa → 201, cita COMPLETADA y total 754.00 (400 + 2 x 100 + 1 x 50, más 16 % de IVA)
+$soap = Invoke-Api POST "/consultas-soap" @{
+    idCita = $idCitaM; motivoConsulta = "Vómito desde ayer"; pesoKg = 4.2; temperaturaC = 38.6
+    frecuenciaCardiaca = 140; frecuenciaRespiratoria = 30; diagnostico = "Gastroenteritis leve"; observacionesPlan = "Dieta blanda"
+    receta = @{ medicamentosDosis = "Metronidazol 250 mg cada 12 h"; indicaciones = "Con comida" }
+    insumos = @(@{ idProducto = $idMed; cantidad = 2 }, @{ idProducto = $idIns; cantidad = 1 })
+    aplicaciones = @(@{ tipo = "VACUNA"; nombreBiologico = "Rabia"; lote = "L-1"; fechaProximaDosis = "2032-06-09" })
+} $tVera
+$soap.Codigo
+$soap.Respuesta | Select-Object idConsulta, estadoCita, pesoKg, idOrdenCobro, totalOrdenCobro | Format-List
+
+# 113. Comprobar el efecto: stock 8 y 4, peso de Michi 4.2, la orden aparece en la bandeja de caja, y no se guarda dos veces → 409
+(Invoke-Api GET "/inventario/productos/$idMed" -Token $token).Respuesta.stockActual
+(Invoke-Api GET "/inventario/productos/$idIns" -Token $token).Respuesta.stockActual
+(Invoke-Api GET "/mascotas/$idMBeto" -Token $token).Respuesta.pesoActualKg
+(Invoke-Api GET "/caja/ordenes/pendientes" -Token $token).Respuesta | Where-Object idOrden -eq $soap.Respuesta.idOrdenCobro | Select-Object idOrden, estado, total
+(Invoke-Api POST "/consultas-soap" $cuerpoSoap $tVera).Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 109. Productos y cita en atención | `201`, `201`, `200` |
+| 110. Insumo sin stock | `409`; la cita sigue `EN_ATENCION`; stock `5` |
+| 111. Cliente / sin token | `403` / `401` |
+| 112. Consulta completa | `201`; `COMPLETADA`; total `754.00` |
+| 113. Efectos y repetir | stock `8` y `4`; peso `4.2`; orden `PENDIENTE_COBRO` con total `754.00`; `409` |
+
 #### Borrar las cuentas de prueba
 
 Las pruebas manuales **sí guardan datos**. Para borrar una cuenta de prueba (primero su perfil de cliente, después el usuario):
@@ -1058,10 +1111,10 @@ Para el personal de prueba basta con borrar sus usuarios: su perfil, turnos y bl
 psql -U postgres -h localhost -p 5433 -d veterinaria_db -c "DELETE FROM usuarios WHERE correo IN ('laura.prueba@veterinaria.com', 'pedro.prueba@veterinaria.com', 'mario.horarios@veterinaria.com', 'sofia.bloqueos@veterinaria.com', 'caja.me@veterinaria.com', 'marta.clinica@veterinaria.com', 'nora.turnos@veterinaria.com', 'ines.consultorios@veterinaria.com', 'rosa.servicios@veterinaria.com');"
 ```
 
-Para los datos de los casos 94 a 104 (las citas, los clientes Ana y Beto con sus mascotas, la veterinaria con su turno y bloqueo, y el servicio de prueba). Se borran primero las citas, luego las mascotas y los clientes, y al final el personal y el servicio:
+Para los datos de los casos 94 a 113 (consultas, órdenes de cobro, citas, los clientes Ana y Beto con sus mascotas, la veterinaria con su turno y bloqueo, los productos y el servicio de prueba). Se borran primero lo más dependiente (órdenes, consultas, movimientos de inventario y citas), luego mascotas y clientes, y al final el personal, los productos y el servicio:
 
 ```bash
-psql -U postgres -h localhost -p 5433 -d veterinaria_db -c "DELETE FROM citas WHERE id_veterinario IN (SELECT p.id_personal FROM personal p JOIN usuarios u ON u.id_usuario = p.id_usuario WHERE u.correo = 'vera.agenda@veterinaria.com'); DELETE FROM mascotas WHERE id_cliente IN (SELECT c.id_cliente FROM clientes c JOIN usuarios u ON u.id_usuario = c.id_usuario WHERE u.correo LIKE '%.citas@correo.com'); DELETE FROM clientes WHERE id_usuario IN (SELECT id_usuario FROM usuarios WHERE correo LIKE '%.citas@correo.com'); DELETE FROM usuarios WHERE correo LIKE '%.citas@correo.com' OR correo = 'vera.agenda@veterinaria.com'; DELETE FROM servicios WHERE nombre LIKE '%Manual';"
+psql -U postgres -h localhost -p 5433 -d veterinaria_db -c "DELETE FROM pagos WHERE id_orden IN (SELECT id_orden FROM ordenes_cobro WHERE id_cita IN (SELECT id_cita FROM citas WHERE id_veterinario IN (SELECT p.id_personal FROM personal p JOIN usuarios u ON u.id_usuario = p.id_usuario WHERE u.correo = 'vera.agenda@veterinaria.com'))); DELETE FROM ordenes_cobro WHERE id_cita IN (SELECT id_cita FROM citas WHERE id_veterinario IN (SELECT p.id_personal FROM personal p JOIN usuarios u ON u.id_usuario = p.id_usuario WHERE u.correo = 'vera.agenda@veterinaria.com')); DELETE FROM consultas_soap WHERE id_veterinario IN (SELECT p.id_personal FROM personal p JOIN usuarios u ON u.id_usuario = p.id_usuario WHERE u.correo = 'vera.agenda@veterinaria.com'); DELETE FROM movimientos_inventario WHERE id_producto IN (SELECT id_producto FROM inventario_productos WHERE sku LIKE '%-MANUAL'); DELETE FROM citas WHERE id_veterinario IN (SELECT p.id_personal FROM personal p JOIN usuarios u ON u.id_usuario = p.id_usuario WHERE u.correo = 'vera.agenda@veterinaria.com'); DELETE FROM mascotas WHERE id_cliente IN (SELECT c.id_cliente FROM clientes c JOIN usuarios u ON u.id_usuario = c.id_usuario WHERE u.correo LIKE '%.citas@correo.com'); DELETE FROM clientes WHERE id_usuario IN (SELECT id_usuario FROM usuarios WHERE correo LIKE '%.citas@correo.com'); DELETE FROM usuarios WHERE correo LIKE '%.citas@correo.com' OR correo = 'vera.agenda@veterinaria.com'; DELETE FROM servicios WHERE nombre LIKE '%Manual'; DELETE FROM inventario_productos WHERE sku LIKE '%-MANUAL';"
 ```
 
 ## Documentación de la API (Swagger UI)
@@ -2118,3 +2171,52 @@ Mueve una cita a otro horario y, si se quiere, a otro veterinario. Pueden hacerl
 | El veterinario debe tener turno, el horario debe caber en su turno y en el de la clínica, y no encimarse con un bloqueo ni con otra cita activa | `409` `El veterinario no está disponible en ese horario` |
 | Debe haber un consultorio libre del tipo que pide el servicio | `409` |
 | Rol sin permiso (veterinario) | `403`; sin sesión `401` |
+
+## Expediente clínico (`expediente`)
+
+Guarda la consulta médica de una cita en formato SOAP y todo lo que depende de ella. Las tablas son `CONSULTAS_SOAP`, `RECETAS_MEDICAS` y `CARNET_VACUNACION`. Para el cobro usa el contrato de caja `crearPreCuentaDesdeConsulta`; para el inventario, `registrarSalidaConsulta`.
+
+### Guardar la consulta: `POST /api/consultas-soap`
+
+Solo el **veterinario de la cita** (o el **ADMIN**). El cajero y el cliente reciben `403`.
+
+```json
+{
+  "idCita": 12,
+  "motivoConsulta": "Vómito desde ayer",
+  "pesoKg": 4.2,
+  "temperaturaC": 38.6,
+  "frecuenciaCardiaca": 140,
+  "frecuenciaRespiratoria": 30,
+  "diagnostico": "Gastroenteritis leve",
+  "observacionesPlan": "Dieta blanda",
+  "receta": { "medicamentosDosis": "Metronidazol 250 mg cada 12 h", "indicaciones": "Con comida" },
+  "insumos": [ { "idProducto": 4, "cantidad": 2 } ],
+  "aplicaciones": [ { "tipo": "VACUNA", "nombreBiologico": "Rabia", "lote": "L-1", "fechaProximaDosis": "2032-06-09" } ]
+}
+```
+
+Solo `idCita`, `motivoConsulta` y `diagnostico` son obligatorios; el resto es opcional.
+
+**Todo en una sola transacción** (si algo falla no se guarda nada):
+1. Guarda la consulta (una sola por cita).
+2. Si se midió el peso, **actualiza el peso de la mascota**; la cotización del servicio ya usa el peso nuevo.
+3. Emite la **receta** (solo el texto; el PDF es del Sprint 5).
+4. Registra las vacunas o desparasitaciones en el **carnet**, con la fecha de hoy.
+5. **Descuenta del inventario** cada insumo (`SALIDA_CONSULTA`, referencia `Consulta #id`).
+6. Pasa la cita a `COMPLETADA`.
+7. Crea la **orden de cobro** en `PENDIENTE_COBRO` con el servicio de la cita y los insumos, con el IVA configurado en caja. Caja no vuelve a descontar esos insumos.
+
+Responde `201` con la consulta, la receta, los insumos, el carnet, `idOrdenCobro` y `totalOrdenCobro`.
+
+| Regla | Si no se cumple |
+|---|---|
+| Cita, motivo y diagnóstico obligatorios; temperatura 25 a 45 °C, frecuencia cardiaca 1 a 400, respiratoria 1 a 200, peso mayor a 0 | `400`, `errors.<campo>` |
+| La cita debe existir; los productos también | `404` |
+| Solo el veterinario de la cita o el admin | `403` |
+| La cita debe estar `EN_ATENCION` | `409` `La consulta solo se guarda para una cita en atención; esta está en estado PENDIENTE` |
+| Una sola consulta por cita | `409` |
+| Los insumos deben estar activos, no ser de tienda ni repetirse | `400` |
+| Debe haber stock suficiente de cada insumo | `409` `Stock insuficiente para el producto ...` |
+| La próxima dosis del carnet debe ser posterior a hoy | `400` |
+| Sin sesión | `401` |
