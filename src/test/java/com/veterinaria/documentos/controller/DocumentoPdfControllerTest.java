@@ -120,7 +120,7 @@ class DocumentoPdfControllerTest {
                 .andReturn();
 
         String texto = texto(resultado.getResponse().getContentAsByteArray());
-        for (String esperado : new String[]{"RECETA MÉDICA", "Firulais", "Labrador", "Ana Prueba", "Prueba Pdf", "CED-PDF-77",
+        for (String esperado : new String[]{"Clínica Veterinaria", "Dirección por configurar", "Teléfono por configurar", "RECETA MÉDICA", "Firulais", "Labrador", "Ana Prueba", "Prueba Pdf", "CED-PDF-77",
                 "Vómito desde ayer", "Gastroenteritis leve", "Metronidazol 250 mg cada 12 h", "Darlo con comida", "Dieta blanda"}) {
             assertTrue(texto.contains(esperado), "falta en la receta: " + esperado + "\n" + texto);
         }
@@ -153,7 +153,7 @@ class DocumentoPdfControllerTest {
                 .andReturn();
 
         String texto = texto(resultado.getResponse().getContentAsByteArray());
-        for (String esperado : new String[]{"RECIBO DE PAGO", folio, "Ana Prueba", "Shampoo PDF", "$100.00", "$16.00", "$116.00", "EFECTIVO"}) {
+        for (String esperado : new String[]{"Clínica Veterinaria", "RECIBO DE PAGO", folio, "Ana Prueba", "Shampoo PDF", "$100.00", "$16.00", "$116.00", "EFECTIVO"}) {
             assertTrue(texto.contains(esperado), "falta en el recibo: " + esperado + "\n" + texto);
         }
         assertEquals("/api/pagos/" + idPago + "/pdf", pagoRepository.findById(idPago).orElseThrow().getReciboPdfUrl());

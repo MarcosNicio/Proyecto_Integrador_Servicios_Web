@@ -201,7 +201,7 @@ export DB_PASSWORD="tu_contraseña"
 Si todo sale bien, al final aparece:
 
 ```
-[INFO] Tests run: 395, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 411, Failures: 0, Errors: 0, Skipped: 0
 [INFO] BUILD SUCCESS
 ```
 
@@ -1142,17 +1142,21 @@ Continúan con la consulta de Michi del caso 112 (con su receta y su orden de co
 
 ```powershell
 function Get-Pdf($Ruta, $Token = $null, $Archivo = $null) {
-    $h = @{}; if ($Token) { $h.Authorization = "Bearer $Token" }
+    $p = @{ Uri = "$api$Ruta"; UseBasicParsing = $true }
+    if ($Token)   { $p.Headers = @{ Authorization = "Bearer $Token" } }
+    if ($Archivo) { $p.OutFile = $Archivo; $p.PassThru = $true }
     try {
-        $r = Invoke-WebRequest -Uri "$api$Ruta" -Headers $h -UseBasicParsing -OutFile $Archivo -PassThru
+        $r = Invoke-WebRequest @p
         "$([int]$r.StatusCode) $($r.Headers['Content-Type'])"
     } catch { [int]$_.Exception.Response.StatusCode }
 }
 
 # 120. Beto (el dueño) descarga la receta de Michi → 200 application/pdf (abre el archivo para verla); Ana no puede → 403; sin token → 401
 $idReceta = $soap.Respuesta.receta.idReceta
-Get-Pdf "/recetas/$idReceta/pdf" $tBeto "$env:TEMPeceta.pdf"
-(Get-Item "$env:TEMPeceta.pdf").Length
+Get-Pdf "/recetas/$idReceta/pdf" $tBeto "$env:TEMP
+eceta.pdf"
+(Get-Item "$env:TEMP
+eceta.pdf").Length
 Get-Pdf "/recetas/$idReceta/pdf" $tAna
 Get-Pdf "/recetas/$idReceta/pdf"
 
@@ -1162,8 +1166,10 @@ $abono = Invoke-Api POST "/caja/ordenes/$idOrden/cobrar" @{ pagos = @(@{ metodoP
 $idPago = $abono.Respuesta.pagos[0].idPago
 Get-Pdf "/pagos/$idPago/pdf" $token
 (Invoke-Api POST "/caja/ordenes/$idOrden/cobrar" @{ pagos = @(@{ metodoPago = "TARJETA"; monto = 454; referenciaPago = "AUT-1" }) } $token).Respuesta.estado
-Get-Pdf "/pagos/$idPago/pdf" $tBeto "$env:TEMPecibo.pdf"
-(Get-Item "$env:TEMPecibo.pdf").Length
+Get-Pdf "/pagos/$idPago/pdf" $tBeto "$env:TEMP
+ecibo.pdf"
+(Get-Item "$env:TEMP
+ecibo.pdf").Length
 
 # 122. Ana no puede bajar el recibo de Beto → 403; la veterinaria no accede a recibos → 403; pago inexistente → 404
 Get-Pdf "/pagos/$idPago/pdf" $tAna
