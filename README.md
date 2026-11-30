@@ -201,7 +201,7 @@ export DB_PASSWORD="tu_contraseña"
 Si todo sale bien, al final aparece:
 
 ```
-[INFO] Tests run: 256, Failures: 0, Errors: 0, Skipped: 0
+[INFO] Tests run: 359, Failures: 0, Errors: 0, Skipped: 0
 [INFO] BUILD SUCCESS
 ```
 
@@ -232,6 +232,7 @@ Si todo sale bien, al final aparece:
 | `agenda.controller.DisponibilidadControllerTest` | 22 | Motor de disponibilidad: horarios cada duración del servicio, turno recortado al horario de la clínica, varios turnos, citas activas del veterinario, citas canceladas y no-show que liberan el horario, huecos que arrancan donde termina una cita más larga, bloqueos, consultorios del tipo (uno libre basta, todos ocupados, desactivados, servicio sin tipo), clínica cerrada, sin turno, servicio más largo que el hueco, horas que ya pasaron, fecha pasada (400), veterinario o servicio inexistente (404), persona que no es veterinario, veterinario de baja, servicio inactivo, parámetros inválidos y acceso por rol (401 sin sesión) |
 | `agenda.controller.CitaControllerTest` | 18 | Agendar citas: el cliente agenda su mascota (queda `PENDIENTE` con consultorio y costo), costo con la tarifa de la especie y el peso (y precio base fuera de todo rango), admin y cajero agendan por cualquier cliente, mascota ajena (403), veterinario sin permiso (403) y sin sesión (401), el horario agendado deja de ofrecerse, mismo horario o encimado a medias (409), citas canceladas y no-show que liberan el horario, un consultorio distinto por cita simultánea y sin consultorio libre (409), servicio sin tipo de consultorio, fuera del turno o que no cabe en él (409), bloqueos, día sin turno, fecha pasada o con segundos (400), mascota, servicio o veterinario inexistentes (404), mascota de baja, servicio inactivo o persona que no es veterinario (400) y campos faltantes o notas muy largas (400) |
 | `agenda.service.CitaConcurrenciaTest` | 2 | Agendado simultáneo con hilos reales (sin transacción de prueba): ocho peticiones al mismo horario con el mismo veterinario (gana una y siete reciben 409) y tres veterinarios al mismo horario con solo dos consultorios de Consulta (caben dos, en consultorios distintos). Sin el bloqueo de la fila del veterinario y de los consultorios, ambas fallan. Crean datos con el sufijo `@conc.test` y los borran antes y después |
+| `agenda.controller.CitaReagendarControllerTest` | 13 | Reagendar citas: el cliente mueve su cita pendiente (solo cambia el horario), mover dentro de su propio horario y al mismo horario, horario ocupado o encimado a medias (409) y contiguo permitido, el horario liberado queda disponible para otra cita, cambio de veterinario (con horario libre, sin turno, ya ocupado), consultorio conservado si sigue libre y cambiado si se ocupó, sin consultorio libre (409), solo citas pendientes (409 en los otros cinco estados), cita ajena (403), admin y cajero sí, veterinario (403) y sin sesión (401), cita o veterinario inexistentes (404) y fecha pasada, segundos, persona que no es veterinario y campos faltantes (400) |
 | `agenda.controller.HorarioClinicaControllerTest` | 19 | Horario de la clínica: consulta por cualquier rol con sesión, 401 sin sesión, guardado sin segundos, reenvío tal cual del `GET`, semana incompleta o con día repetido, día fuera de rango, campos faltantes, cierre antes de la apertura, hora inválida, turnos que quedarían fuera (409, no se guarda nada, lista de varios, más de diez) y permisos por rol |
 | `agenda.repository.ConfigClinicaRepositoryTest` | 12 | Horario de la clínica, tipos de consultorio y consultorios contra la base: datos iniciales, búsquedas sin importar mayúsculas, filtros por tipo y activos, conteo de consultorios activos y reglas de la base (día repetido, cierre antes de la apertura, nombre de tipo repetido, consultorio sin tipo) |
 | `personal.controller.BloqueoDisponibilidadControllerTest` | 18 | Bloqueos: alta con fechas sin segundos, ausencia que ya empezó, lista sin terminados salvo `incluirPasados`, motivo inválido, fin antes del inicio, bloqueo ya terminado, bloqueos encimados (409), seguidos permitidos, edición, borrado, historial intocable, bloqueo de otra persona (404) y permisos por rol |
@@ -962,7 +963,8 @@ $cita.Respuesta | Select-Object idCita, estado, fechaHoraInicio, fechaHoraFin, c
 
 # 102. Ana no puede agendar la mascota de Beto → 403; el admin sí agenda a nombre de Beto → 201
 (Invoke-Api POST "/citas" @{ idMascota = $idMBeto; idServicio = $idSrvA; idVeterinario = $idVetA; fechaHoraInicio = "2031-06-09T09:30:00" } $tAna).Codigo
-(Invoke-Api POST "/citas" @{ idMascota = $idMBeto; idServicio = $idSrvA; idVeterinario = $idVetA; fechaHoraInicio = "2031-06-09T09:30:00" } $token).Codigo
+$citaBeto = Invoke-Api POST "/citas" @{ idMascota = $idMBeto; idServicio = $idSrvA; idVeterinario = $idVetA; fechaHoraInicio = "2031-06-09T09:30:00" } $token
+$citaBeto.Codigo
 
 # 103. Dos peticiones al mismo tiempo por el último horario (10:30) → una da 201 y la otra 409
 $pedidos = @(@{ id = $idMAna; t = $tAna }, @{ id = $idMBeto; t = $tBeto })
@@ -986,6 +988,37 @@ $pedidos | ForEach-Object -Parallel {
 | 102. Mascota ajena / admin agenda por Beto | `403` / `201` |
 | 103. Dos peticiones simultáneas | `201` y `409` (nunca dos `201`) |
 | 104. Hora pasada / día sin turno / sin token | `400`, `409`, `401` |
+
+##### Reagendar citas (casos 105 a 108)
+
+Continúan con las citas de los casos 100 a 103 (la de Ana a las 09:00 y la de Beto a las 09:30, ambas el lunes `2031-06-09`; las 10:00 están bloqueadas y las 10:30 las tomó una de las dos peticiones del caso 103):
+
+```powershell
+# 105. Darle a la veterinaria turno de miércoles y mover la cita de Ana al miércoles 10:00 → 201 y 200 (mismo costo y consultorio)
+(Invoke-Api POST "/personal/$idVetA/horarios" @{ diaSemana = 3; horaInicio = "09:00"; horaFin = "11:00" } $token).Codigo
+$mov = Invoke-Api PUT "/citas/$($cita.Respuesta.idCita)/reagendar" @{ fechaHoraInicio = "2031-06-11T10:00:00" } $tAna
+$mov.Codigo
+$mov.Respuesta | Select-Object estado, fechaHoraInicio, fechaHoraFin, costoEstimado, nombreConsultorio
+
+# 106. Beto intenta pasar su cita a las 10:30 (ya tomada) → 409; al horario que dejó libre Ana (lunes 09:00) → 200
+(Invoke-Api PUT "/citas/$($citaBeto.Respuesta.idCita)/reagendar" @{ fechaHoraInicio = "2031-06-09T10:30:00" } $tBeto).Codigo
+(Invoke-Api PUT "/citas/$($citaBeto.Respuesta.idCita)/reagendar" @{ fechaHoraInicio = "2031-06-09T09:00:00" } $tBeto).Codigo
+
+# 107. Ana no puede mover la cita de Beto → 403; sin token → 401
+(Invoke-Api PUT "/citas/$($citaBeto.Respuesta.idCita)/reagendar" @{ fechaHoraInicio = "2031-06-11T09:00:00" } $tAna).Codigo
+(Invoke-Api PUT "/citas/$($citaBeto.Respuesta.idCita)/reagendar" @{ fechaHoraInicio = "2031-06-11T09:00:00" }).Codigo
+
+# 108. Cuando Michi ya llegó a la clínica (EN_SALA_ESPERA) su cita no se puede mover → 200 y 409
+(Invoke-Api PATCH "/recepcion/citas/$($citaBeto.Respuesta.idCita)/llegada" -Token $token).Codigo
+(Invoke-Api PUT "/citas/$($citaBeto.Respuesta.idCita)/reagendar" @{ fechaHoraInicio = "2031-06-11T09:00:00" } $tBeto).Codigo
+```
+
+| Caso | Resultado esperado |
+|---|---|
+| 105. Turno de miércoles y mover la cita de Ana | `201`, `200`; `PENDIENTE`, de 10:00 a 10:30 del miércoles, costo `400`, `Consultorio 1` |
+| 106. Horario tomado / horario liberado | `409` / `200` |
+| 107. Cita ajena / sin token | `403` / `401` |
+| 108. Marcar llegada y luego reagendar | `200`, `409` |
 
 #### Borrar las cuentas de prueba
 
@@ -2057,3 +2090,31 @@ Responde `201` con el detalle de la cita (el mismo formato que `GET /api/recepci
 
 - El horario no tiene que ser exactamente uno de los que devolvió la disponibilidad: basta con que quepa entero en un hueco libre. Lo normal es usar uno de esos horarios.
 - Las citas `CANCELADA` y `NO_SHOW` no ocupan ni al veterinario ni al consultorio.
+
+### Reagendar una cita: `PUT /api/citas/{idCita}/reagendar`
+
+Mueve una cita a otro horario y, si se quiere, a otro veterinario. Pueden hacerlo el **CLIENTE** (solo citas de sus mascotas), el **CAJERO** y el **ADMIN**.
+
+```json
+{
+  "fechaHoraInicio": "2031-06-11T10:00:00",
+  "idVeterinario": 3
+}
+```
+
+`idVeterinario` es opcional: si se omite, sigue con el mismo. Responde `200` con el detalle de la cita. El servicio, la mascota y el costo estimado **no cambian**; la hora de fin se recalcula con la duración del servicio.
+
+- La cita **no choca consigo misma**: se puede mover unos minutos dentro de su propio horario.
+- **Conserva su consultorio** si sigue libre en el nuevo horario; si no, toma el primer consultorio libre del tipo del servicio.
+- Usa los mismos bloqueos que agendar (fila del veterinario y consultorios del tipo), así que dos movimientos o un movimiento y una cita nueva al mismo horario no se encinan.
+
+| Regla | Si no se cumple |
+|---|---|
+| La nueva fecha y hora de inicio son obligatorias, en minutos exactos y no pasadas | `400` |
+| La cita debe existir; el veterinario nuevo, si se indica, también | `404` |
+| El veterinario nuevo debe ser veterinario con la cuenta activa | `400` |
+| Un cliente solo mueve citas de sus mascotas | `403` |
+| **Solo se reagenda una cita `PENDIENTE`** (no las que ya llegaron, están en atención, completadas, canceladas o no-show) | `409` `Solo se puede reagendar una cita pendiente; esta está en estado EN_SALA_ESPERA` |
+| El veterinario debe tener turno, el horario debe caber en su turno y en el de la clínica, y no encimarse con un bloqueo ni con otra cita activa | `409` `El veterinario no está disponible en ese horario` |
+| Debe haber un consultorio libre del tipo que pide el servicio | `409` |
+| Rol sin permiso (veterinario) | `403`; sin sesión `401` |

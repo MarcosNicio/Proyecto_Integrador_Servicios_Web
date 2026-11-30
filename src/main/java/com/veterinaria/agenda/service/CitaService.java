@@ -2,6 +2,7 @@ package com.veterinaria.agenda.service;
 
 import com.veterinaria.agenda.dto.CitaRecepcionResponseDTO;
 import com.veterinaria.agenda.dto.CitaRequestDTO;
+import com.veterinaria.agenda.dto.ReagendarCitaRequestDTO;
 import com.veterinaria.agenda.entity.Cita;
 import com.veterinaria.agenda.entity.Consultorio;
 import com.veterinaria.agenda.entity.EstadoCita;
@@ -10,6 +11,7 @@ import com.veterinaria.clientes.entity.Mascota;
 import com.veterinaria.clientes.repository.MascotaRepository;
 import com.veterinaria.clientes.service.ValidadorAccesoCliente;
 import com.veterinaria.common.exception.BusinessException;
+import com.veterinaria.common.exception.ConflictException;
 import com.veterinaria.common.exception.ResourceNotFoundException;
 import com.veterinaria.personal.entity.Personal;
 import com.veterinaria.personal.repository.PersonalRepository;
@@ -88,6 +90,51 @@ public class CitaService {
                 .estado(EstadoCita.PENDIENTE)
                 .notas(limpiar(dto.getNotas()))
                 .build());
+
+        return recepcionService.obtenerDetallePorId(cita.getIdCita(), authentication);
+    }
+
+    /**
+     * Mueve una cita {@code PENDIENTE} a otro horario y, si se indica, a otro veterinario. El servicio, la
+     * mascota y el costo no cambian. Si quien llama es CLIENTE, la cita debe ser de una mascota suya.
+     * <p>
+     * La cita en sí no cuenta como ocupación (se puede mover unos minutos dentro de su propio horario) y
+     * conserva su consultorio si sigue libre. Usa los mismos bloqueos que {@link #agendar}.
+     */
+    @Transactional
+    public CitaRecepcionResponseDTO reagendar(Integer idCita, ReagendarCitaRequestDTO dto, Authentication authentication) {
+        LocalDateTime inicio = dto.getFechaHoraInicio();
+        if (inicio.getSecond() != 0 || inicio.getNano() != 0) {
+            throw new BusinessException("La hora de inicio debe ser en minutos exactos (sin segundos)");
+        }
+        if (!inicio.isAfter(LocalDateTime.now())) {
+            throw new BusinessException("No se puede reagendar una cita a una fecha y hora pasadas");
+        }
+
+        Cita cita = citaRepository.findWithLockByIdCita(idCita)
+                .orElseThrow(() -> new ResourceNotFoundException("No se encontró la cita con ID: " + idCita));
+        validadorAccesoCliente.validarAccesoAMascota(cita.getMascota());
+        if (cita.getEstado() != EstadoCita.PENDIENTE) {
+            throw new ConflictException("Solo se puede reagendar una cita pendiente; esta está en estado " + cita.getEstado());
+        }
+
+        Integer idVeterinario = dto.getIdVeterinario() != null
+                ? dto.getIdVeterinario() : cita.getVeterinario().getIdPersonal();
+        disponibilidadService.obtenerVeterinarioActivo(idVeterinario);
+        Personal veterinario = personalRepository.findByIdParaReservar(idVeterinario)
+                .orElseThrow(() -> new ResourceNotFoundException("No se encontró el veterinario con ID: " + idVeterinario));
+
+        Servicio servicio = cita.getServicio();
+        LocalDateTime fin = inicio.plusMinutes(servicio.getDuracionMinutos());
+        Integer idConsultorioActual = cita.getConsultorio() != null ? cita.getConsultorio().getIdConsultorio() : null;
+        Consultorio consultorio = disponibilidadService.comprobarHorarioYElegirConsultorio(
+                veterinario, servicio, inicio, fin, cita.getIdCita(), idConsultorioActual);
+
+        cita.setVeterinario(veterinario);
+        cita.setConsultorio(consultorio);
+        cita.setFechaHoraInicio(inicio);
+        cita.setFechaHoraFin(fin);
+        citaRepository.saveAndFlush(cita);
 
         return recepcionService.obtenerDetallePorId(cita.getIdCita(), authentication);
     }
