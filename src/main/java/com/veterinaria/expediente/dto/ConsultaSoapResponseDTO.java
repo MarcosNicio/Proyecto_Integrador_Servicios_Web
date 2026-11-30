@@ -88,6 +88,7 @@ public class ConsultaSoapResponseDTO {
     @Builder
     public static class AplicacionResponse {
         private Integer idCarnet;
+        private Integer idConsulta;
         private TipoAplicacion tipo;
         private String nombreBiologico;
         private String lote;

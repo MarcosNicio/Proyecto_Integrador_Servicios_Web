@@ -1,6 +1,7 @@
 package com.veterinaria.expediente.repository;
 
 import com.veterinaria.expediente.entity.ConsultaSoap;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
@@ -14,6 +15,7 @@ public interface ConsultaSoapRepository extends JpaRepository<ConsultaSoap, Inte
     /** Consulta de una cita. */
     Optional<ConsultaSoap> findByCitaIdCita(Integer idCita);
 
-    /** Historial de consultas de una mascota, de la más reciente a la más antigua. */
+    /** Historial de consultas de una mascota, de la más reciente a la más antigua (con su veterinario, sin N+1). */
+    @EntityGraph(attributePaths = {"veterinario", "cita"})
     List<ConsultaSoap> findByMascotaIdMascotaOrderByFechaConsultaDescIdConsultaDesc(Integer idMascota);
 }

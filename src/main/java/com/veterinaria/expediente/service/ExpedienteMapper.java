@@ -64,7 +64,8 @@ public class ExpedienteMapper {
     }
 
     public AplicacionResponse aAplicacionResponse(CarnetVacunacion c) {
-        return AplicacionResponse.builder().idCarnet(c.getIdCarnet()).tipo(c.getTipo())
+        return AplicacionResponse.builder().idCarnet(c.getIdCarnet())
+                .idConsulta(c.getConsulta() == null ? null : c.getConsulta().getIdConsulta()).tipo(c.getTipo())
                 .nombreBiologico(c.getNombreBiologico()).lote(c.getLote())
                 .idProducto(c.getProducto() == null ? null : c.getProducto().getIdProducto())
                 .fechaAplicacion(c.getFechaAplicacion()).fechaProximaDosis(c.getFechaProximaDosis()).build();
