@@ -15,6 +15,7 @@ import com.veterinaria.common.exception.ConflictException;
 import com.veterinaria.common.exception.ResourceNotFoundException;
 import com.veterinaria.inventario.dto.MovimientoInventarioRequestDTO;
 import com.veterinaria.inventario.service.InventarioService;
+import com.veterinaria.notificaciones.service.NotificacionService;
 import com.veterinaria.personal.entity.Personal;
 import com.veterinaria.personal.repository.PersonalRepository;
 import lombok.RequiredArgsConstructor;
@@ -55,6 +56,9 @@ public class CajaCobroService {
 
     // Componente encargado de mapear entidades de caja y sumar pagos registrados
     private final CajaMapper cajaMapper;
+
+    // Servicio de notificaciones para emitir RECIBO_PAGO cuando la orden se liquida al 100%
+    private final NotificacionService notificacionService;
 
     // Registra uno o varios pagos (pago simple, abono parcial o pago mixto) sobre una orden PENDIENTE_COBRO.
     // Impide sobrepagos, genera un folio de recibo unico por cada partida y, al liquidarse el 100% del total,
@@ -109,13 +113,20 @@ public class CajaCobroService {
 
         pagoRepository.saveAllAndFlush(nuevosPagos);
 
-        if (totalAcumulado.compareTo(orden.getTotal()) == 0) {
+        boolean ordenRecienLiquidada = totalAcumulado.compareTo(orden.getTotal()) == 0;
+        if (ordenRecienLiquidada) {
             orden.setEstado(EstadoOrden.PAGADA);
             descontarInventarioProductosTienda(orden, auth);
         }
 
         OrdenCobro ordenActualizada = ordenCobroRepository.saveAndFlush(orden);
         List<Pago> todosLosPagos = pagoRepository.findByOrdenIdOrdenOrderByFechaPagoAscIdPagoAsc(idOrden);
+
+        // Al completarse el 100% del pago, notifica automaticamente el recibo al cliente en IN_APP y EMAIL
+        if (ordenRecienLiquidada) {
+            notificacionService.notificarReciboPago(ordenActualizada, todosLosPagos);
+        }
+
         return cajaMapper.mapearAOrdenResponseDTO(ordenActualizada, todosLosPagos);
     }
 
